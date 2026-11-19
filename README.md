@@ -175,8 +175,8 @@ docker build -t lnckit:latest .
 docker run --rm lnckit:latest --help
 
 # Run: mount the project folder at /work and the databases at /db
-docker run --rm -v /path/to/project:/work -v /path/to/databases:/db \
-  lnckit:latest /work --organism plant --threads 16
+docker run --rm -v /path/to/project:/work:Z -v /path/to/databases:/db:Z \
+  lnckit:latest /work --organism 1 --threads 16 
 ```
 
 ### Singularity / Apptainer (HPC)
