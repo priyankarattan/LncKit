@@ -18,7 +18,7 @@ inputs:
   sra_accessions: null   # list of run accessions, e.g. [SRR16122599, SRR16122600]
   sra_accession_file: null   # ...or a file with one accession per line
   samples: null          # optional explicit sample sheet (TSV): sample,fq1,fq2
-  paired: true
+  paired: auto           # auto (detect per sample from filenames) | true | false
   # Library strandness. DEFAULT = auto: LncKit infers RF/FR/unstranded from the aligned
   # reads (spliced-read XS tags, RSeQC-style) before assembly. It only commits to RF or FR
   # on overwhelming evidence from enough reads; otherwise it falls back to unstranded, so it
@@ -51,12 +51,12 @@ reference:
   # machine path is hardcoded). If the file is missing it auto-downloads from *_url.
   # protein_db is the diamond-BLASTX homology database(s). It may be a SINGLE path OR a
   # LIST - a transcript is dropped if it hits ANY listed DB (pident>=min_pident & e<=evalue).
-  # This is how you pick homology databases: UniProt only (default), or add Pfam-A / COG:
+  # This is how you pick diamond homology databases: UniProt only (default), or add COG:
   #   protein_db:
   #     - ${LNCKIT_DB_DIR}/uniprot_sprot.fasta
-  #     - ${LNCKIT_DB_DIR}/Pfam-A.fasta      # bash download_databases.sh --pfam-fasta
   #     - ${LNCKIT_DB_DIR}/cog-20.fa         # bash download_databases.sh --cog
-  # Pfam is done here (BLASTX vs Pfam-A sequences), NOT as an hmmscan coding backend.
+  # Pfam is NOT here: it is a profile-HMM scan against Pfam-A.hmm (see reference.pfam_hmm) -
+  # the standard way to detect Pfam domains, and ~10x smaller than Pfam-A.fasta.
   protein_db:     ${LNCKIT_DB_DIR}/uniprot_sprot.fasta   # broad protein DB (UniProt)
   protein_db_url: https://ftp.uniprot.org/pub/databases/uniprot/current_release/knowledgebase/complete/uniprot_sprot.fasta.gz
   # Optional: YOUR species' own annotated proteins (e.g. the .pep/.faa from your genome
@@ -66,9 +66,13 @@ reference:
   rfam_cm:        ${LNCKIT_DB_DIR}/Rfam.cm               # Infernal housekeeping ncRNA removal
   rfam_cm_url:    https://ftp.ebi.ac.uk/pub/databases/Rfam/CURRENT/Rfam.cm.gz
   ncrna_fasta: null      # ncRNA FASTA, if tools.housekeeping = blastn
-  # (Alternative to putting Pfam in protein_db) a separate Pfam-A protein FASTA to BLASTX
-  # against in the homology step - same effect. null = don't use a separate Pfam DB.
-  pfam_protein:   null
+  # Pfam-A profile HMMs for the protein-domain scan (hmmscan of translated ORFs). A
+  # transcript whose ORF carries a Pfam domain is removed as coding - the same HARD filter
+  # the old Pfam-A.fasta/BLASTX route gave, but ~10x smaller. Get it with
+  #   bash download_databases.sh --pfam      # fetches Pfam-A.hmm (~1.5 GB) and hmmpress-es it
+  # null = skip the Pfam scan. pfam_hmm_url documents the source (for manual fetch).
+  pfam_hmm:       ${LNCKIT_DB_DIR}/Pfam-A.hmm
+  pfam_hmm_url:   https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz
   # CPAT model for YOUR organism (hexamer .tsv + logit .RData). Set both to enable
   # CPAT. If you add a *_url the file auto-downloads on first run. CPAT ships prebuilt
   # models for Human / Mouse / Fly / Zebrafish at
@@ -100,8 +104,8 @@ tools:
   candidate_filter: feelnc
   # Default ensemble; combined by majority vote (see coding_potential.consensus). Any tool
   # that can't run is skipped, not fatal (e.g. CPAT without a model). Pfam is NOT a coding
-  # backend here - it is handled as a diamond BLASTX homology database (see reference below),
-  # not hmmscan; add Pfam-A.fasta to reference.protein_db to use it.
+  # backend here - it is a protein-domain HARD filter (hmmscan of ORFs vs Pfam-A.hmm) in the
+  # protein-homology stage; see reference.pfam_hmm.
   coding_potential: [cpat, cpc2, cnci, plek, lncfinder, rnaplonc]
   protein_filter: diamond
   housekeeping: infernal
@@ -181,8 +185,14 @@ coding_potential:
 # Lower it (e.g. 30) to also remove distant/weaker protein matches (more aggressive).
 protein_homology:
   evalue: 1.0e-5
-  min_pident: 60         # percent identity (the discriminating criterion)
+  min_pident: 60         # percent identity (the discriminating criterion) - diamond/blastx only
   min_bitscore: 0        # optional extra gate; 0 = off
+  # Pfam-A.hmm profile scan (reference.pfam_hmm). A profile HMM has no percent identity, so
+  # min_pident does not apply; significance is Pfam's gathering threshold (recommended) or an
+  # E-value cutoff.
+  pfam_use_gathering_threshold: true   # --cut_ga: Pfam's own curated per-family cutoff
+                                       # (mutually exclusive with -E; ignore pfam_evalue when true)
+  pfam_evalue: 1.0e-5                  # used only when pfam_use_gathering_threshold is false
 
 # --- Housekeeping ncRNA removal ---------------------------------------------
 # The step Plant-LncPipe omits. rRNA/tRNA/snRNA/snoRNA/miRNA precursors are

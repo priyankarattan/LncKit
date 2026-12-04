@@ -16,8 +16,10 @@ final set unless they are explicitly removed here.
 """
 from __future__ import annotations
 
+import concurrent.futures
+import shutil
 from pathlib import Path
-from typing import Optional, Set
+from typing import List, Optional, Set
 
 from lnckit.core.context import RunContext
 from lnckit.core.logging_utils import get_logger
@@ -311,6 +313,28 @@ def _ensure_cpc2_libsvm() -> None:
                     "tools.coding_potential.", e)
 
 
+def _cpc2_deps_ok() -> bool:
+    """True if the running (lnckit py3) interpreter can satisfy CPC2's Python imports.
+
+    The vendored CPC2.py (Python 3) runs under sys.executable (see wrappers/cpc2.py) and
+    imports biopython ('Bio') and 'six'. A fresh install gets biopython from envs/lnckit.yml,
+    but an env built by an older LncKit may lack it, so CPC2 would die with 'No module named
+    Bio'. We check up front and, if anything is missing, skip CPC2 cleanly with an actionable
+    message (the ensemble continues with its other voters) instead of surfacing a raw
+    ImportError traceback.
+    """
+    import importlib.util
+    missing = [m for m in ("Bio", "six") if importlib.util.find_spec(m) is None]
+    if missing:
+        log.warning(
+            "coding-potential 'cpc2' skipped: the lnckit env is missing %s. Add it with "
+            "'micromamba install -n lnckit -c conda-forge biopython' (biopython provides "
+            "Bio; six ships alongside it) or re-run 'bash setup.sh', then run again. The "
+            "ensemble continues without cpc2.", " + ".join(missing))
+        return False
+    return True
+
+
 def _rnaplonc_dir() -> Path:
     """Path to the vendored RNAplonc tool (third_party/RNAplonc at the repo root)."""
     return Path(__file__).resolve().parents[2] / "third_party" / "RNAplonc"
@@ -339,9 +363,22 @@ def _run_rnaplonc(ctx: RunContext, fasta: Path, outdir: Path,
     Experimental: any missing piece (java, BioPerl) makes it skip gracefully, and the
     ensemble simply continues without it.
     """
+    import platform
     import shutil
     from lnckit.utils.shell import run as run_tool
     from lnckit.filters import coding_potential as cp
+
+    # RNAplonc's txCdsPredict is a prebuilt Linux x86_64 binary (UCSC Kent) with no conda
+    # package and no macOS/ARM build, and Rosetta 2 runs macOS binaries - not Linux ones.
+    # So RNAplonc runs on Linux x86_64 and in the Docker image only. On any other platform
+    # (macOS Intel/Apple Silicon, ARM Linux) skip it cleanly - NOT an error - so the plant
+    # ensemble simply continues with its other voters (CPAT/CPC2/CNCI/PLEK/LncFinder).
+    _sys, _mach = platform.system(), platform.machine().lower()
+    if not (_sys == "Linux" and _mach in ("x86_64", "amd64")):
+        log.info("coding-potential 'rnaplonc' skipped on %s/%s: its txCdsPredict is a Linux "
+                 "x86_64 binary with no macOS/ARM build. Use the LncKit Docker image "
+                 "(linux/amd64) to include RNAplonc in the plant ensemble.", _sys, _mach)
+        return None
 
     tool_dir = _rnaplonc_dir()
     txcds = tool_dir / "txCdsPredict"
@@ -392,6 +429,24 @@ def _run_one_coding_backend(ctx: RunContext, backend: str, tx_fasta: Path,
     # 'No such file or directory'. (CNCI still makes its OWN subdir, so this only creates
     # the parent, which is safe.)
     outdir.mkdir(parents=True, exist_ok=True)
+    # CNCI and PLEK are Python-2 tools. They run on Linux x86_64 natively, on Apple Silicon
+    # under Rosetta 2 (osx-64 env built by setup.sh), and in the Docker image. They cannot
+    # run on ARM Linux (no Python 2.7, no Rosetta). If one is simply not installed on a
+    # platform where it isn't expected to be (ARM Linux, or a Mac where Rosetta wasn't set
+    # up), skip it with a clean informational note - NOT an error - so the run stays quiet.
+    # (CPC2 is Python 3 now and is unaffected.)
+    if backend in ("cnci", "plek"):
+        import platform
+        import shutil as _shutil
+        _sys, _mach = platform.system(), platform.machine().lower()
+        _maybe_absent = _sys == "Darwin" or (_sys == "Linux" and _mach in ("aarch64", "arm64"))
+        exe = {"cnci": "CNCI.py", "plek": "PLEK.py"}[backend]
+        if _maybe_absent and not _shutil.which(exe):
+            log.info("%s: not installed on this system (%s/%s) - skipped. It needs Python 2 "
+                     "(native on Linux x86_64, via Rosetta 2 on Apple Silicon); use the "
+                     "LncKit Docker image to include %s in the ensemble.",
+                     backend, _sys, _mach, backend)
+            return None
     fasta = candidate_fasta(ctx, tx_fasta, candidates, f"coding_{backend}")
     threads, logs = ctx.config.threads, ctx.logs
 
@@ -421,6 +476,8 @@ def _run_one_coding_backend(ctx: RunContext, backend: str, tx_fasta: Path,
                               max_orf_size=float(max_orf) if max_orf is not None else None)
 
     if backend == "cpc2":
+        if not _cpc2_deps_ok():        # biopython/six must be importable in the lnckit env
+            return None
         _ensure_cpc2_libsvm()          # build the vendored libsvm if svm-scale is missing
         prefix = outdir / "cpc2"
         get_wrapper("coding_potential", "cpc2")(threads=threads, log_dir=logs).run(
@@ -460,9 +517,9 @@ def _run_one_coding_backend(ctx: RunContext, backend: str, tx_fasta: Path,
     if backend == "rnaplonc":
         return _run_rnaplonc(ctx, fasta, outdir, candidates)
 
-    # NOTE: Pfam is intentionally NOT a coding-potential (hmmscan) backend. Pfam domains are
-    # detected as a diamond BLASTX homology filter instead - add Pfam-A.fasta to
-    # reference.protein_db (or reference.pfam_protein). See run_protein_filter below.
+    # NOTE: Pfam is NOT a coding-potential ensemble backend. Pfam domains are detected in the
+    # protein-homology stage as a HARD filter: a hmmscan of translated ORFs against Pfam-A.hmm
+    # (reference.pfam_hmm). See run_protein_filter / _run_pfam_hmm below.
 
     log.warning("no coding-potential backend registered for '%s' - stage skipped", backend)
     return None
@@ -483,21 +540,19 @@ def _protein_databases(ctx: RunContext):
         dbs += [(f"uniprot{i+1}", p) for i, p in enumerate(pd) if p]
     elif pd:
         dbs.append(("uniprot", pd))
-    # Pfam-A protein sequences (a FASTA, NOT the .hmm) - searched AFTER UniProt with the
-    # SAME evalue/min_pident, removing transcripts that hit a Pfam family sequence.
-    pf = ctx.config.get("reference.pfam_protein")
-    if pf:
-        dbs.append(("pfam", pf))
+    # Pfam is NOT a diamond FASTA DB any more - it is a profile-HMM scan against Pfam-A.hmm
+    # (reference.pfam_hmm), handled separately in run_protein_filter / _run_pfam_hmm.
     gp = ctx.config.get("reference.genome_protein")
     if gp:
         dbs.append(("genome", gp))
-    # Auto-include COG / Pfam-A protein FASTAs if they're sitting in the DB dir (downloaded
-    # via download_databases.sh --cog / --pfam-fasta) but not already configured - so simply
-    # downloading them adds them to the homology filter with no config edit. UniProt+Pfam+COG
-    # then all run (each with pident>=min_pident & e<=evalue). Explicit config is still honored.
+    # Auto-include the COG protein FASTA if it's sitting in the DB dir (downloaded via
+    # download_databases.sh --cog) but not already configured - so simply downloading it
+    # adds it to the homology filter with no config edit. Explicit config is still honored.
+    # Pfam is NOT here: it is a profile-HMM scan against Pfam-A.hmm (reference.pfam_hmm),
+    # not a diamond FASTA search - see run_protein_filter / _run_pfam_hmm.
     configured = {str(Path(p)) for _, p in dbs if p}
     dbdir = _db_dir(ctx)
-    for lbl, fname in (("cog", "cog-20.fa"), ("pfam", "Pfam-A.fasta")):
+    for lbl, fname in (("cog", "cog-20.fa"),):
         f = dbdir / fname
         if f.exists() and str(f) not in configured and not any(l == lbl for l, _ in dbs):
             dbs.append((lbl, str(f)))
@@ -516,15 +571,155 @@ def _protein_databases(ctx: RunContext):
     return present
 
 
+def _fasta_record_count(path: Path) -> int:
+    """Count '>' records in a FASTA (used to decide whether splitting is worthwhile)."""
+    n = 0
+    with open(path) as fh:
+        for line in fh:
+            if line.startswith(">"):
+                n += 1
+    return n
+
+
+def _split_fasta(src: Path, n_chunks: int, outdir: Path) -> List[Path]:
+    """Round-robin a FASTA across up to n_chunks files (balances the record count per
+    chunk). Returns only the chunk paths that actually received records."""
+    paths = [outdir / f"pfam_chunk_{i:03d}.faa" for i in range(n_chunks)]
+    handles = [open(p, "w") for p in paths]
+    counts = [0] * n_chunks
+    cur = -1
+    try:
+        with open(src) as fh:
+            for line in fh:
+                if line.startswith(">"):
+                    cur = (cur + 1) % n_chunks
+                    counts[cur] += 1
+                if cur >= 0:
+                    handles[cur].write(line)
+    finally:
+        for h in handles:
+            h.close()
+    kept = []
+    for p, c in zip(paths, counts):
+        if c > 0:
+            kept.append(p)
+        else:
+            p.unlink(missing_ok=True)
+    return kept
+
+
+def _run_pfam_scan(peptides: Path, pfam_hmm: Path, domtbl: Path, *, threads: int,
+                   logs, evalue: float, use_ga: bool) -> None:
+    """Scan translated ORF peptides against Pfam-A.hmm with hmmscan.
+
+    hmmscan's own threading scales poorly (it is I/O bound on the HMM database), so for a
+    large peptide set we instead split the peptides into one chunk per core and run that
+    many single-core hmmscan jobs at once, then concatenate the per-chunk --domtblout
+    files. This is IDENTICAL in result to a single hmmscan - every ORF is scored against
+    the full Pfam-A.hmm with the same --cut_ga / E-value cutoff regardless of how the
+    peptides are grouped, so the search space (and therefore every score AND E-value) is
+    unchanged - it is only faster. parse_pfam() skips '#'/blank lines and reads each data
+    row independently, so plain concatenation (repeated headers and any order) is a valid
+    merge. A small query set is scanned in one job: splitting would cost more in process
+    start-up and re-reading the HMM database than it saves.
+    """
+    wrapper = get_wrapper("pfam_scan", "hmmer")
+    n = _fasta_record_count(peptides)
+    jobs = max(1, min(int(threads), n))
+    if jobs <= 1 or n < max(400, 2 * jobs):
+        wrapper(threads=threads, log_dir=logs).run(
+            peptides=peptides, pfam_hmm=pfam_hmm, domtblout=domtbl,
+            evalue=evalue, use_ga=use_ga)
+        return
+
+    chunk_dir = domtbl.parent / "pfam_chunks"
+    shutil.rmtree(chunk_dir, ignore_errors=True)
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    chunks = _split_fasta(peptides, jobs, chunk_dir)
+    outs = [c.with_suffix(".domtblout") for c in chunks]
+    log.info("protein[pfam-hmm]: scanning %d ORF peptide(s) as %d parallel hmmscan job(s)",
+             n, len(chunks))
+
+    def _one(pair):
+        cfa, cout = pair
+        # one core per job (parallelism comes from running many jobs at once); log_dir=None
+        # so concurrent jobs never write the same hmmscan.log.
+        wrapper(threads=1, log_dir=None).run(
+            peptides=cfa, pfam_hmm=pfam_hmm, domtblout=cout,
+            evalue=evalue, use_ga=use_ga)
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(chunks)) as ex:
+            for _ in ex.map(_one, zip(chunks, outs)):   # re-raises any chunk's exception
+                pass
+        with open(domtbl, "w") as merged:
+            for cout in outs:
+                if cout.exists():
+                    with open(cout) as fh:
+                        shutil.copyfileobj(fh, merged)
+    finally:
+        shutil.rmtree(chunk_dir, ignore_errors=True)
+
+
+def _run_pfam_hmm(ctx: RunContext, tx_candidate_fasta: Path, candidates: Set[str],
+                  outdir: Path, pfam_hmm: Path) -> Optional[Set[str]]:
+    """Translate candidate ORFs and scan them against Pfam-A.hmm; return the KEPT
+    (non-coding) transcript set, or None if the scan could not run (skipped gracefully).
+
+    A transcript is 'coding' (dropped) if any of its translated ORFs carries a Pfam domain
+    passing Pfam's gathering threshold (default) or an E-value cutoff. This replaces the old
+    diamond-vs-Pfam-A.fasta route - the same HARD-filter effect, but a profile-HMM scan
+    against the ~10x smaller Pfam-A.hmm.
+    """
+    threads, logs = ctx.config.threads, ctx.logs
+    pfam_evalue = float(ctx.config.get("protein_homology.pfam_evalue", 1e-5))
+    use_ga = bool(ctx.config.get("protein_homology.pfam_use_gathering_threshold", True))
+    # When the gathering threshold governs, hmmscan has already applied it (--cut_ga), so
+    # accept every reported row (permissive E-value in the parser); otherwise re-apply the
+    # same E-value cutoff hmmscan used.
+    parse_evalue = float("inf") if use_ga else pfam_evalue
+    domtbl = outdir / "pfam_hmmscan.domtblout"
+    try:
+        # 1) translate the candidate transcripts to ORF peptides (getorf -find 1).
+        peptides = outdir / "pfam_orf_peptides.faa"
+        get_wrapper("orf", "getorf")(threads=threads, log_dir=logs).run(
+            fasta=tx_candidate_fasta, orf_out=peptides, find=1)
+        # 2) press Pfam-A.hmm once (writes .h3f/.h3i/.h3m/.h3p beside it) if not already done.
+        if not Path(f"{pfam_hmm}.h3m").exists():
+            log.info("Pfam-A.hmm is not pressed - running hmmpress (one-off)")
+            get_wrapper("hmmpress", "hmmer")(threads=threads, log_dir=logs).run(
+                pfam_hmm=pfam_hmm)
+        # 3) scan the peptides against the Pfam profiles (parallel hmmscan: split across
+        #    cores then merge - identical result to a single hmmscan, just faster).
+        _run_pfam_scan(peptides, pfam_hmm, domtbl, threads=threads, logs=logs,
+                       evalue=pfam_evalue, use_ga=use_ga)
+    except Exception as e:                       # noqa: BLE001 - never let Pfam kill the run
+        log.warning("protein[pfam-hmm] skipped (%s) - Pfam domain scan did not run.", e)
+        return None
+    labels = cp.parse_pfam(domtbl, candidates, evalue=parse_evalue)
+    kept = {t for t in candidates if labels.get(t) != "coding"}
+    log.info("protein[pfam-hmm]: %d/%d transcript(s) carry a Pfam domain",
+             len(candidates) - len(kept), len(candidates))
+    return kept
+
+
 def run_protein_filter(ctx: RunContext, tx_fasta: Path,
                        candidates: Set[str]) -> Optional[FilterResult]:
     if not candidates:
         return _empty_result("protein")
     dbs = _protein_databases(ctx)
-    if not dbs:
+    # Pfam-A.hmm profile scan (HMMER) is an additional protein-domain filter in THIS stage,
+    # configured separately from the diamond FASTA DBs (reference.pfam_hmm).
+    pfam_hmm = ctx.config.get("reference.pfam_hmm")
+    pfam_ok = bool(pfam_hmm) and Path(pfam_hmm).exists()
+    if not dbs and not pfam_ok:
+        if pfam_hmm:
+            log.warning("protein DB 'pfam-hmm' (%s) not found - skipping the Pfam domain "
+                        "scan (get it with download_databases.sh --pfam).", pfam_hmm)
         log.warning("protein-homology filter skipped: set reference.protein_db "
-                    "(e.g. uniprot_sprot.fasta) and/or reference.genome_protein "
-                    "(your species' proteins) to remove protein-coding transcripts.")
+                    "(e.g. uniprot_sprot.fasta), reference.pfam_hmm (Pfam-A.hmm), and/or "
+                    "reference.genome_protein (your species' proteins) to remove "
+                    "protein-coding transcripts.")
         return None
 
     backend = ctx.config.tools.get("protein_filter", "diamond")
@@ -559,6 +754,16 @@ def run_protein_filter(ctx: RunContext, tx_fasta: Path,
         log.info("protein[%s]: %d/%d transcript(s) matched a protein",
                  label, len(candidates) - len(r.kept), len(candidates))
         kept &= r.kept                      # coding if it hits ANY database
+
+    # Pfam-A.hmm: translate ORFs (getorf) and hmmscan them against the Pfam profiles; a
+    # transcript whose ORF carries a Pfam domain is coding and is removed too (HARD filter).
+    if pfam_ok:
+        pfam_kept = _run_pfam_hmm(ctx, fasta, candidates, outdir, Path(pfam_hmm))
+        if pfam_kept is not None:
+            kept &= pfam_kept
+    elif pfam_hmm:
+        log.warning("protein DB 'pfam-hmm' (%s) not found - skipping the Pfam domain "
+                    "scan (get it with download_databases.sh --pfam).", pfam_hmm)
 
     return FilterResult("protein", kept, candidates - kept)
 

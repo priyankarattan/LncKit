@@ -6,7 +6,10 @@ several plant lncRNA studies. PLEK was trained largely on human/mouse data and
 under-performs on plant transcriptomes, so it is offered only for comparison.
 
 Both are Python-2 tools installed from source into the lnckit_py2 env (see
-core/installer.py) and exposed on PATH as CNCI.py / PLEK.
+core/installer.py) and exposed on PATH as CNCI.py / PLEK. On Apple Silicon that env is
+built as osx-64 and runs under Rosetta 2 (installed by setup.sh), so they work there too;
+ARM Linux (no Python 2, no Rosetta) skips them - run them via the Docker image. CPC2 is
+Python 3 now and runs natively on all platforms.
 """
 from __future__ import annotations
 from pathlib import Path

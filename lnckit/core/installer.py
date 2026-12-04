@@ -88,6 +88,21 @@ def _is_linux() -> bool:
     return _os_key() == "linux"
 
 
+def _is_apple_silicon() -> bool:
+    """macOS on Apple Silicon (arm64). conda-forge has no osx-arm64 python=2.7 and no
+    osx-arm64 kmerinshort, so the Python-2 tools (CNCI/PLEK) and FEELnc are built as
+    osx-64 (Intel) and run under Rosetta 2. Intel Macs are native osx-64, no Rosetta."""
+    return _os_key() == "mac" and platform.machine().lower() in ("arm64", "aarch64")
+
+
+def _py2_unavailable_platform() -> bool:
+    """True where Python 2.7 cannot be made to run AT ALL, so CNCI/PLEK are skipped:
+    ARM Linux (linux-aarch64 - no conda python=2.7 and no Rosetta). macOS is NOT here -
+    there CNCI/PLEK run as osx-64 under Rosetta 2 (see _is_apple_silicon); Intel Macs and
+    Linux x86_64 run them natively. The Docker image (linux/amd64) always includes them."""
+    return _os_key() == "linux" and platform.machine().lower() in ("aarch64", "arm64")
+
+
 # --------------------------------------------------------------------------- #
 # Install recipes
 # --------------------------------------------------------------------------- #
@@ -113,12 +128,17 @@ class SourceRecipe:
     PATH), so they resolve exactly like conda/direct installs.
     """
     url: Optional[str] = None       # tarball/zip URL (mutually exclusive with git)
+    urls: tuple = ()                # OR several candidate URLs tried in order (mirror
+                                    # fallback) - the first that yields a real archive
+                                    # wins. Used for PLEK, whose auto-selected SourceForge
+                                    # mirror intermittently serves an HTML page.
     git: Optional[str] = None       # git repo to clone (shallow)
     build: Optional[str] = None     # shell command run in the fetched source dir
     exposes: tuple = ()             # executable basenames to find + put on PATH
     aliases: dict = field(default_factory=dict)  # extra_name -> exposed_name symlink
     interpreter: Optional[str] = None  # conda env name whose python runs the script
-                                       # (for Python-2 tools like CPC2/PLEK)
+                                       # (the lnckit_py2 env for the Python-2 tools
+                                       # CNCI/PLEK; the main 'lnckit' env for CPC2)
     interpreter_spec: tuple = ()       # conda packages to build that env if missing
 
 
@@ -152,8 +172,19 @@ class InstallRecipe:
 # bioconda sra-tools build pins an ancient htslib that downgrades samtools in the
 # shared env. Builds older than 3.0 also fail NCBI's current TLS certs
 # ("X509 - Certificate verification failed"), which the 3.x tarball avoids.
-_SRA_URL = ("https://ftp-trace.ncbi.nlm.nih.gov/sra/sdk/3.4.1/"
-            "sratoolkit.3.4.1-ubuntu64.tar.gz")
+def _sra_url() -> str:
+    """The NCBI SRA Toolkit 3.4.1 tarball for THIS OS/arch, so the download works on macOS
+    (Intel + Apple Silicon) as well as Linux - not just the Linux build. NCBI ships
+    ubuntu64 (Linux x86_64), mac-x86_64 and mac-arm64; there is no linux-aarch64 build, so
+    ARM Linux falls back to ubuntu64 (or gets sra-tools from conda)."""
+    base = "https://ftp-trace.ncbi.nlm.nih.gov/sra/sdk/3.4.1/sratoolkit.3.4.1-"
+    if _os_key() == "mac":
+        arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
+        return f"{base}mac-{arch}.tar.gz"
+    return f"{base}ubuntu64.tar.gz"
+
+
+_SRA_URL = _sra_url()
 _SRA_BINS = ("prefetch", "fastq-dump", "fasterq-dump")
 
 # Curated recipe table. conda package names follow bioconda.
@@ -191,12 +222,19 @@ INSTALL_RECIPES: dict[str, InstallRecipe] = {
     ),
     "cufflinks":   InstallRecipe(
         "cufflinks",
+        conda="cufflinks",          # native on Linux x86_64 AND Intel macOS (osx-64)
         source=SourceRecipe(
             url="http://cole-trapnell-lab.github.io/cufflinks/assets/downloads/"
                 "cufflinks-2.2.1.Linux_x86_64.tar.gz",
             exposes=("cufflinks", "cuffcompare", "gtf_to_sam"),
         ),
-        note="prebuilt Linux x86_64 tarball; no build step",
+        # conda is preferred and gives a native build on Linux x86_64 and Intel Macs.
+        # Apple Silicon / ARM Linux have no cufflinks build (conda or source), so it is
+        # skipped cleanly there - use the default StringTie assembler, which runs on every
+        # platform (the Linux x86_64 source tarball is only a last resort when no conda is
+        # present, which never happens in a normal LncKit install).
+        note="conda (native on Linux x86_64 + Intel macOS); on Apple Silicon / ARM Linux "
+             "use the default StringTie assembler",
     ),
     "bowtie2":     InstallRecipe("bowtie2", conda="bowtie2"),
     "bowtie2-build":InstallRecipe("bowtie2-build", conda="bowtie2"),
@@ -243,20 +281,37 @@ INSTALL_RECIPES: dict[str, InstallRecipe] = {
     "cpc2":        InstallRecipe(
         "cpc2",
         source=SourceRecipe(
-            git="https://github.com/gao-lab/CPC2_standalone.git",
-            # CPC2 ships libsvm as a tarball; unpack it, then compile once.
-            build="bash -c 'cd libs/libsvm && tar xzf libsvm-*.tar.gz "
+            # The v1.0.1 release is the Python-3 edition (identical model/CLI/output to
+            # the old Python-2 CPC2 - only the py2->py3 syntax differs). It runs under the
+            # MAIN lnckit env (Python 3; needs biopython, see envs/lnckit.yml), NOT the
+            # lnckit_py2 env - so CPC2 works on every platform, macOS included. NB: the
+            # primary install is the VENDORED copy (third_party/, section 4c-bis of
+            # setup.sh); this recipe is the run-time fallback if that is ever missing.
+            url="https://github.com/gao-lab/CPC2_standalone/archive/refs/tags/v1.0.1.tar.gz",
+            # CPC2 ships libsvm as a tarball; unpack it, then compile once. The release
+            # tarball unpacks into CPC2_standalone-1.0.1/, so descend into it first.
+            build="bash -c 'cd CPC2_standalone-*/libs/libsvm && tar xzf libsvm-*.tar.gz "
                   "&& cd libsvm-*/ && make clean && make'",
             exposes=("CPC2.py",),
-            interpreter="lnckit_py2",   # CPC2 is a Python-2 tool
-            interpreter_spec=("python=2.7", "biopython=1.76", "numpy=1.16"),
+            interpreter="lnckit",       # run under the main (Python-3) lnckit env
         ),
-        note="git clone + libsvm build; runs under the lnckit_py2 env",
+        note="v1.0.1 (Python-3) tarball + libsvm build; runs under the main lnckit env",
     ),
     "plek":        InstallRecipe(
         "plek",
         source=SourceRecipe(
-            url="https://downloads.sourceforge.net/project/plek/PLEK.1.2.tar.gz",
+            # SourceForge serves an HTML 'download starting' page instead of the tarball
+            # to browser-like agents (see _download, which therefore uses a plain one).
+            # Several entry points are listed so one bad mirror cannot block the install:
+            # the project's own /files/.../download link first, then specific mirrors,
+            # the auto-redirect last; _download validates each is a real archive.
+            urls=(
+                "https://sourceforge.net/projects/plek/files/PLEK.1.2.tar.gz/download",
+                "https://master.dl.sourceforge.net/project/plek/PLEK.1.2.tar.gz?viasf=1",
+                "https://cytranet.dl.sourceforge.net/project/plek/PLEK.1.2.tar.gz?viasf=1",
+                "https://phoenixnap.dl.sourceforge.net/project/plek/PLEK.1.2.tar.gz?viasf=1",
+                "https://downloads.sourceforge.net/project/plek/PLEK.1.2.tar.gz",
+            ),
             # PLEK compiles its SVM helpers on install (Python 2 tool).
             build="bash -c 'cd PLEK.1.2 && python PLEK_setup.py || true'",
             exposes=("PLEK.py",),
@@ -264,7 +319,7 @@ INSTALL_RECIPES: dict[str, InstallRecipe] = {
             interpreter="lnckit_py2",   # PLEK is a Python-2 tool
             interpreter_spec=("python=2.7", "biopython=1.76", "numpy=1.16"),
         ),
-        note="SourceForge tarball; runs under the lnckit_py2 env",
+        note="SourceForge tarball (mirror fallback); runs under the lnckit_py2 env",
     ),
     "cnci":        InstallRecipe(
         "cnci",
@@ -300,8 +355,12 @@ INSTALL_RECIPES: dict[str, InstallRecipe] = {
     "getorf":      InstallRecipe("getorf", conda="emboss",
                                  note="EMBOSS suite; conda only"),
     "transdecoder":InstallRecipe("transdecoder", conda="transdecoder"),
-    "orffinder":   InstallRecipe("orffinder", conda="orffinder",
-                                 note="NCBI ORFfinder"),
+    "orffinder":   InstallRecipe("orffinder",
+                                 note="NCBI ORFfinder is a standalone binary, NOT a conda "
+                                      "package (no conda-forge/bioconda build on any OS). "
+                                      "Optional - the DEFAULT ORF caller is getorf (EMBOSS). "
+                                      "To use orf.tool: orffinder, put NCBI ORFfinder on PATH "
+                                      "manually."),
 }
 
 
@@ -491,13 +550,30 @@ def _create_companion_env(name: str, spec: tuple) -> Optional[Path]:
     mgr = _env_manager()
     if not (spec and mgr):
         return None
+    _py2 = any(str(p).replace(" ", "").startswith("python=2") for p in spec)
+    # ARM Linux has no conda python=2.7 and no Rosetta, so a Python-2 companion env (for
+    # CNCI/PLEK) cannot be built or run there - skip with a clear note instead of erroring.
+    # Use the Docker image (linux/amd64). (CPC2 is Python 3 now and is unaffected.)
+    if _py2 and _py2_unavailable_platform():
+        log.info("%s: CNCI and PLEK support Python 2, but this ARM Linux system has no "
+                 "Python 2 - skipping them. Use the LncKit Docker image to run CNCI/PLEK.",
+                 name)
+        return None
+    # Apple Silicon: conda-forge has no osx-arm64 python=2.7, so build the companion env as
+    # osx-64 (Intel) - it runs under Rosetta 2 (installed by setup.sh). CNCI/PLEK shell out
+    # to their SVM binaries, so a Rosetta-x86_64 python driving native-arm64 helpers is fine.
+    run_env = dict(os.environ)
+    if _py2 and _is_apple_silicon():
+        run_env["CONDA_SUBDIR"] = "osx-64"
+        log.info("%s: building as osx-64 (Intel) to run under Rosetta 2 on Apple Silicon",
+                 name)
     prefix = Path(sys.prefix).parent / name          # sibling of the lnckit env
     log.info("creating %s env at %s (via %s): %s",
              name, prefix, os.path.basename(mgr), " ".join(spec))
     try:
         subprocess.run([mgr, "create", "-y", "-p", str(prefix),
                         "--override-channels", "-c", "conda-forge", "-c", "bioconda",
-                        *spec], check=True)          # noqa: S603
+                        *spec], check=True, env=run_env)   # noqa: S603
     except Exception as e:                            # noqa: BLE001 - offline/solve failure
         log.warning("could not create %s env (%s)", name, e)
         return None
@@ -530,13 +606,67 @@ def _http_json(url: str) -> dict:
         raise LncKitError(f"GitHub API error {e.code} for {url}: {e.reason}") from e
 
 
+def _looks_like_download(path: Path) -> bool:
+    """True if `path` holds real downloaded content, not an HTML error/mirror page.
+
+    LncKit only ever downloads binary payloads (gzip/zip/bz2/xz archives or raw
+    binaries) - never HTML or XML. SourceForge in particular intermittently serves an
+    HTML 'choose a mirror' / error page (HTTP 200) INSTEAD of the tarball, which then
+    fails extraction with 'Unrecognised archive format'. An HTML/XML page starts with
+    '<' (after whitespace), so a leading '<' means the download is bogus and we should
+    retry or fall back to another downloader."""
+    try:
+        if not path.exists() or path.stat().st_size == 0:
+            return False
+        with path.open("rb") as fh:
+            head = fh.read(512).lstrip()
+        return head[:1] != b"<"
+    except Exception:                           # noqa: BLE001 - unreadable == not valid
+        return False
+
+
 def _download(url: str, dest: Path) -> Path:
+    """Download `url` to `dest`, robustly across platforms and flaky mirrors.
+
+    Tries urllib, then the system curl and wget, and accepts a result only if it is real
+    (non-empty, not an HTML page - see _looks_like_download). This survives two common
+    failures:
+      * SourceForge (PLEK) serving an HTML mirror/error page instead of the tarball
+        (HTTP 200), which otherwise fails extraction with 'Unrecognised archive format';
+      * macOS urllib SSL certificate-verification failures (curl/wget use the OS trust
+        store).
+    The User-Agent must NOT look like a browser: SourceForge answers any 'Mozilla/...'
+    agent with its HTML 'your download will start shortly' page, while a plain tool
+    agent gets the file itself (from every mirror). Each method is time-bounded so a dead mirror cannot hang the install (the caller may
+    loop over several mirror URLs - see install_from_source).
+    """
+    import subprocess
     dest.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "lnckit-installer"})
+    ua = "lnckit-installer"
     log.info("downloading %s", url)
-    with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:  # noqa: S310
-        shutil.copyfileobj(r, f)
-    return dest
+    errors: list = []
+    curl = ["curl", "-fsSL", "--connect-timeout", "20", "--max-time", "600",
+            "--retry", "2", "-A", ua, "-o", str(dest), url]
+    wget = ["wget", "-q", "--timeout=60", "--tries=2", "-U", ua, "-O", str(dest), url]
+    for name, cmd in (("urllib", None), ("curl", curl), ("wget", wget)):
+        try:
+            if cmd is None:
+                req = urllib.request.Request(url, headers={"User-Agent": ua})
+                with urllib.request.urlopen(req, timeout=90) as r, \
+                        open(dest, "wb") as f:  # noqa: S310
+                    shutil.copyfileobj(r, f)
+            elif not shutil.which(cmd[0]):
+                continue
+            else:
+                subprocess.run(cmd, check=True)     # noqa: S603
+            if _looks_like_download(dest):
+                return dest
+            errors.append(f"{name}: empty or non-archive (HTML?) content")
+        except Exception as e:                  # noqa: BLE001 - try the next downloader
+            errors.append(f"{name}: {e}")
+    raise LncKitError(
+        "could not download %s (tried urllib/curl/wget): %s"
+        % (url, "; ".join(errors[-6:])))
 
 
 def _github_asset_url(recipe: DirectRecipe) -> tuple:
@@ -754,8 +884,22 @@ def install_from_source(tool: str, dry_run: bool = False) -> str:
     s = recipe.source
     srcroot = managed_src_dir() / tool
     bindir = managed_bin_dir()
+    # ARM Linux has no conda python=2.7 and no Rosetta, so the Python-2 source tools
+    # (CNCI/PLEK) can't run there - skip them up front, before any clone/build, with a
+    # clear note so the install produces no errors. On macOS they DO install: the companion
+    # env is built as osx-64 and runs under Rosetta 2 (see _create_companion_env), and the
+    # SVM helpers compiled here are driven as subprocesses, so arch doesn't need to match.
+    # (CPC2 is Python 3 now: its interpreter is the main 'lnckit' env, so it is unaffected.)
+    _py2_tool = any(str(p).replace(" ", "").startswith("python=2")
+                    for p in (s.interpreter_spec or ()))
+    if _py2_tool and _py2_unavailable_platform():
+        msg = (f"skipped: {tool} supports Python 2, but this ARM Linux system has no "
+               f"Python 2 - use the LncKit Docker image (linux/amd64) to run {tool}")
+        log.info("%s", msg)
+        return msg
+    candidate_urls = list(s.urls) if s.urls else ([s.url] if s.url else [])
     if dry_run:
-        how = f"git clone {s.git}" if s.git else f"download {s.url}"
+        how = f"git clone {s.git}" if s.git else f"download {candidate_urls[0] if candidate_urls else '?'}"
         build = f", build ({s.build.split(chr(39))[0].strip()}...)" if s.build else ""
         return (f"source: would {how} -> {srcroot}{build}, "
                 f"expose {', '.join(s.exposes)} -> {bindir}")
@@ -769,14 +913,28 @@ def install_from_source(tool: str, dry_run: bool = False) -> str:
         log.info("cloning %s", s.git)
         subprocess.run(["git", "clone", "--depth", "1", s.git, str(srcroot)],  # noqa: S603,S607
                        check=True)
-    elif s.url:
+    elif candidate_urls:
         srcroot.mkdir(parents=True, exist_ok=True)
         tmp = srcroot / "_download"
-        _download(s.url, tmp)
-        _extract_all(tmp, srcroot)
-        tmp.unlink(missing_ok=True)
+        # Try each candidate URL (mirror fallback) until one yields a real, extractable
+        # archive. _download already validates content and retries per URL; here we move
+        # on to the next mirror if a URL is exhausted or its archive won't extract.
+        errs: list = []
+        for i, u in enumerate(candidate_urls):
+            try:
+                _download(u, tmp)
+                _extract_all(tmp, srcroot)
+                tmp.unlink(missing_ok=True)
+                break
+            except Exception as e:              # noqa: BLE001 - try the next mirror
+                errs.append(f"{u}: {e}")
+                tmp.unlink(missing_ok=True)
+                if i == len(candidate_urls) - 1:
+                    raise LncKitError(
+                        f"{tool}: all {len(candidate_urls)} download URL(s) failed - "
+                        + "; ".join(errs))
     else:
-        raise LncKitError(f"source recipe for '{tool}' has neither git nor url")
+        raise LncKitError(f"source recipe for '{tool}' has neither git nor url(s)")
 
     # 2. build (optional). A compile may need system dev headers first.
     if s.build:
@@ -861,8 +1019,28 @@ def install_via_conda(pkgs: list, env: Optional[str], yes: bool,
         return "conda: would run: " + " ".join(cmd)
     import subprocess
     log.info("running: %s", " ".join(cmd))
-    subprocess.run(cmd, check=True)  # noqa: S603
-    return "conda: " + " ".join(cmd)
+    try:
+        subprocess.run(cmd, check=True)  # noqa: S603
+        return "conda: " + " ".join(cmd)
+    except subprocess.CalledProcessError:
+        # One unavailable/conflicting package makes conda fail the WHOLE atomic solve.
+        # Retry each package on its own so the available ones still install and only the
+        # real offenders are skipped - and so a bad package never raises here (which would
+        # abort the rest of the install plan, e.g. the source-tool builds that come next).
+        uniq = sorted(set(pkgs))
+        log.warning("batch conda install failed - retrying %d package(s) individually",
+                    len(uniq))
+        ok, bad = [], []
+        for p in uniq:
+            try:
+                subprocess.run(build_conda_command([p], env, yes), check=True)  # noqa: S603
+                ok.append(p)
+            except subprocess.CalledProcessError:
+                bad.append(p)
+        msg = "conda: installed " + (", ".join(ok) if ok else "none")
+        if bad:
+            msg += "; SKIPPED (unavailable on this platform/channels): " + ", ".join(bad)
+        return msg
 
 
 # System package managers, in the order we prefer them, with their install verb.
@@ -1018,7 +1196,9 @@ def execute_plan(plan: InstallPlan, env: Optional[str] = None, yes: bool = False
     seen_sources = set()            # one shared archive (e.g. sra-tools) installs once
     for tool in plan.source_tools:
         recipe = INSTALL_RECIPES.get(tool)
-        sig = (recipe.source.url or recipe.source.git) if recipe and recipe.source else tool
+        sig = ((recipe.source.url or recipe.source.git
+                or (recipe.source.urls[0] if recipe.source.urls else None))
+               if recipe and recipe.source else tool)
         if sig in seen_sources:
             results.append(f"source: {tool} already provided by an earlier install")
             continue

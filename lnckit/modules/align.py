@@ -24,6 +24,21 @@ from lnckit.wrappers import get_wrapper
 log = get_logger("lnckit.align")
 
 
+def _sam_is_complete(sam: Path) -> bool:
+    """True if a SAM on disk is a finished alignment: non-empty and starting with a header
+    line ('@'). This catches the 0-byte or truncated SAM an interrupted aligner leaves
+    behind - the one `samtools sort` rejects with 'failed to read header'. Mirrors the
+    .part.bam / .done / gzip-integrity guards the fetch and sort steps already use.
+    """
+    try:
+        if not sam.exists() or sam.stat().st_size == 0:
+            return False
+        with open(sam, "r", errors="replace") as fh:
+            return fh.readline(64).startswith("@")
+    except OSError:
+        return False
+
+
 def _stream_align_to_bam(ctx, backend, index_ref, bam, sample,
                          strand, dta, threads, logs):
     """Align and coordinate-sort in a single pass.
@@ -124,23 +139,49 @@ def run_align(ctx: RunContext, samples, index_ref):
         #     alignment) -> reuse it and only do the SAM->BAM conversion;
         #   * keep_intermediate is set -> write the SAM, then sort it.
         sam = aln_dir / f"{name}.sam"
-        if sam.exists() and resume:
+        if sam.exists() and resume and _sam_is_complete(sam):
             log.info("%s: reusing existing SAM %s - skipping the aligner", name, sam.name)
             get_wrapper("bam", "samtools")(threads=threads, log_dir=logs).run(
                 sam_in=sam, bam_out=bam)
             if not keep_sam:
                 sam.unlink(missing_ok=True)
         elif s.get("fq1"):
+            # A SAM already here but NOT complete is the leftover of an interrupted aligner
+            # (0-byte / truncated -> samtools' 'failed to read header'). Never reuse it:
+            # drop it and re-align from the reads.
+            if sam.exists():
+                log.warning("%s: existing SAM %s is empty/truncated (interrupted run) - "
+                            "re-aligning from reads", name, sam.name)
+                sam.unlink(missing_ok=True)
             if keep_sam:
+                # Write to .part.sam and publish under the final name ONLY once it is a
+                # complete SAM, so a resume never finds a half-written SAM to trust.
+                sam_tmp = aln_dir / f"{name}.part.sam"
+                sam_tmp.unlink(missing_ok=True)
                 get_wrapper("aligner", backend)(threads=threads, log_dir=logs).run(
-                    index_prefix=index_ref, sam_out=sam,
+                    index_prefix=index_ref, sam_out=sam_tmp,
                     fq1=s["fq1"], fq2=s.get("fq2"), strandness=strand, dta=dta)
+                if not _sam_is_complete(sam_tmp):
+                    sam_tmp.unlink(missing_ok=True)
+                    raise OutputValidationError(
+                        "%s: %s produced an empty/headerless SAM for %s - the aligner wrote "
+                        "no alignments. Check the reads are not empty, the index matches the "
+                        "genome, and the aligner fits your data (bwa/bowtie2 are not "
+                        "splice-aware - use hisat2/star for RNA-seq)." % (name, backend, name))
+                sam_tmp.replace(sam)
                 get_wrapper("bam", "samtools")(threads=threads, log_dir=logs).run(
                     sam_in=sam, bam_out=bam)
             else:
                 _stream_align_to_bam(ctx, backend, index_ref, bam, s,
                                      strand, dta, threads, logs)
         else:
+            # Jumped straight to align with a SAM on disk, but it is unusable and there are
+            # no reads to regenerate it from.
+            if sam.exists():
+                raise OutputValidationError(
+                    "%s: SAM %s is empty/truncated and there are no reads to re-align from "
+                    "- delete it and re-run from the reads (lnckit.sh --from fetch)."
+                    % (name, sam.name))
             log.warning("%s: no reads and no SAM/BAM - cannot align; skipping", name)
             continue
         _index_bam(ctx, bam, threads, logs)

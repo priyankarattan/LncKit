@@ -20,7 +20,10 @@ dependencies:
   - cpat
   # cpc2 is NOT installed from conda - that build ships without working svm-scale/
   # svm-predict (and mismatched Biopython), so it crashes at run time. LncKit uses the
-  # VENDORED CPC2_standalone (third_party/) built by setup.sh under the lnckit_py2 env.
+  # VENDORED CPC2_standalone (third_party/), now the Python-3 edition, run by setup.sh
+  # under THIS (main) env - so biopython below is required by CPC2.py (Bio.Seq +
+  # Bio.SeqUtils.ProtParam). CPC2 no longer needs the lnckit_py2 env.
+  - biopython
   - diamond
   - fastp
   - fastqc

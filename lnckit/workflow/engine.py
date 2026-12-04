@@ -184,7 +184,8 @@ class Engine:
                 with self._stage("merge"):
                     t0 = time.time()
                     merged = merge.run_merge(
-                        self.ctx, groups, trimmed, self.cfg.get("inputs.paired", True))
+                        self.ctx, groups, trimmed,
+                        any(s.get("fq2") for s in trimmed))  # layout from samples (handles paired: auto)
                     self._record("merge", "cat", t0=t0)
                 if merged:
                     align_input = merged
@@ -604,21 +605,50 @@ class Engine:
                         "there is nothing to process.")
             return []
         rd = Path(rd)
-        paired = self.cfg.get("inputs.paired", True)
+        # inputs.paired: true | false | auto (default). 'auto' decides PER SAMPLE from the
+        # filenames - a <name>_1 / <name>_2 pair is paired-end, any other FASTQ is single-end
+        # - so a run just works on paired, single, or mixed data with nothing to configure.
+        paired_cfg = self.cfg.get("inputs.paired", "auto")
+        auto = isinstance(paired_cfg, str) and paired_cfg.strip().lower() == "auto"
+        fastqs = sorted(p for p in rd.glob("*.f*q*") if not p.name.endswith(".tmp"))
+
+        def _mate(r1: Path) -> Optional[Path]:
+            nm = r1.name.split("_1.")[0]
+            return next((p for p in fastqs if p.name.startswith(nm + "_2.")), None)
+
         samples: List[Dict] = []
-        if paired:
-            for r1 in sorted(rd.glob("*_1.f*q*")):
-                name = r1.name.split("_1.")[0]
-                r2 = next(rd.glob(f"{name}_2.f*q*"), None)
+        if auto:
+            used = set()
+            for r1 in [p for p in fastqs if "_1." in p.name]:
+                r2 = _mate(r1)
+                if r2 is not None:
+                    samples.append({"name": r1.name.split("_1.")[0], "fq1": r1, "fq2": r2})
+                    used.update((r1, r2))
+            for p in fastqs:                        # anything not in a pair -> single-end
+                if p in used:
+                    continue
+                stem = p.name.split("_1.")[0] if "_1." in p.name else p.name.split(".f")[0]
+                samples.append({"name": stem, "fq1": p, "fq2": None})
+        elif paired_cfg:
+            for r1 in [p for p in fastqs if "_1." in p.name]:
+                r2 = _mate(r1)
                 if r2 is None:
-                    log.warning("%s has no mate file - skipped (set inputs.paired: false "
-                                "for single-end data)", r1.name)
+                    log.warning("%s has no _2 mate - skipped (set inputs.paired: false or "
+                                "auto for single-end data)", r1.name)
                     continue
-                samples.append({"name": name, "fq1": r1, "fq2": r2})
+                samples.append({"name": r1.name.split("_1.")[0], "fq1": r1, "fq2": r2})
         else:
-            for r1 in sorted(rd.glob("*.f*q*")):
-                if "_2." in r1.name:
+            for p in fastqs:
+                if "_2." in p.name:
                     continue
-                samples.append({"name": r1.name.split(".f")[0], "fq1": r1, "fq2": None})
-        log.info("discovered %d sample(s) in %s", len(samples), rd)
+                samples.append({"name": p.name.split(".f")[0], "fq1": p, "fq2": None})
+
+        samples.sort(key=lambda s: s["name"])
+        n_pair = sum(1 for s in samples if s.get("fq2"))
+        log.info("discovered %d sample(s) in %s [%d paired-end, %d single-end]",
+                 len(samples), rd, n_pair, len(samples) - n_pair)
+        if not samples and fastqs:
+            log.warning("%d FASTQ file(s) present in %s but none form a usable sample - "
+                        "check filenames (paired mates must be <name>_1 / <name>_2)",
+                        len(fastqs), rd)
         return samples
