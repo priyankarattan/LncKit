@@ -77,7 +77,7 @@ reference:
 
 # --- Inputs / grouping ----------------------------------------------
 inputs:
-  paired: true
+  paired: auto                 # auto (detect per sample: <name>_1/<name>_2 = paired, else single-end) | true | false
   strandness: auto             # auto (detect from reads) | RF | FR | null (unstranded)
   # Pool replicates by group (after trimming). Needs a samples.txt 'group' column, or list:
   # merge_replicates: true

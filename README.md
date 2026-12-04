@@ -38,9 +38,9 @@ Download the reference databases required for your analysis:
 | `--uniprot` | UniProt Swiss-Prot protein database | 0.3 GB |
 | `--rfam` | Rfam covariance models for Infernal | 1.5 GB |
 | `--cog` | COG protein FASTA database | 1.6 GB |
-| `--pfam` or `--pfam-fasta` | Pfam-A protein FASTA database | 20 GB |
-| `--homology` | UniProt, Pfam, and COG | 22 GB |
-| `--all` | UniProt, Rfam, Pfam, and COG | 24 GB |
+| `--pfam` or `--pfam-hmm` | Pfam-A profile HMMs (hmmscan protein-domain scan) | 1.5 GB |
+| `--homology` | UniProt, Pfam, and COG | 3.4 GB |
+| `--all` | UniProt, Rfam, Pfam, and COG | 4.9 GB |
 | `--cpat=human` | One CPAT model; supported examples include human, mouse, fly, and zebrafish | Small |
 | `--cpat` | All available animal CPAT models | Small |
 
@@ -81,7 +81,7 @@ No reference genome is bundled - you supply your own, for whatever organism you 
 
 For SRA input, provide the SRR, ERR, or DRR accession in the sample rows.
 
-For local FASTQ input, add a `reads_dir,<folder>` row giving the path to your FASTQ files, and list sample names that match the FASTQ filename prefixes. LncKit attempts to detect paired-end or single-end reads from the filenames. You can also provide a local FASTQ folder directly through the `--input` option.
+For local FASTQ input, add a `reads_dir,<folder>` row giving the path to your FASTQ files, and list sample names that match the FASTQ filename prefixes. By default LncKit auto-detects the read layout for each sample from the filenames - paired-end when it finds matching `_1`/`_2` mate files, otherwise single-end - so you do not need to declare it, and a run that mixes paired-end and single-end samples is handled correctly. Use `--paired` or `--single` only when you want to force one layout for every sample. You can also provide a local FASTQ folder directly through the `--input` option.
 
 ### Example `samples.txt` for local FASTQ files
 
@@ -175,8 +175,8 @@ docker build -t lnckit:latest .
 docker run --rm lnckit:latest --help
 
 # Run: mount the project folder at /work and the databases at /db
-docker run --rm -v /path/to/project:/work:Z -v /path/to/databases:/db:Z \
-  lnckit:latest /work --organism 1 --threads 16 
+docker run --rm -v /path/to/project:/work -v /path/to/databases:/db \
+  lnckit:latest /work --organism plant --threads 16
 ```
 
 ### Singularity / Apptainer (HPC)
@@ -218,8 +218,8 @@ Unless stated otherwise, each option is optional and the default setting is used
 | Option | Description |
 |:---|:---|
 | `--input <path>` | Path to `samples.txt` or a local FASTQ directory |
-| `--paired` | Force paired-end read handling |
-| `--single` | Force single-end read handling |
+| `--paired` | Force paired-end read handling for all samples (overrides the default per-sample auto-detection) |
+| `--single` | Force single-end read handling for all samples (overrides the default per-sample auto-detection) |
 | `--merge` | Pool replicates by group before alignment; enabled by default |
 | `--no-merge` | Disable replicate merging |
 
@@ -285,6 +285,7 @@ Short forms include `-i` for `--input`, `-org` for `--organism`, `-str` for `--s
 | Candidate filtering | FEELnc; minimum transcript length of 200 nt, exon-structure rules, and mRNA-overlap filtering |
 | Coding-potential assessment | CPAT, CPC2, CNCI, PLEK, LncFinder, and RNAplonc (RNAplonc is applied for plant organisms only) |
 | Coding-potential consensus | Majority |
+| Read layout | `auto` (detects paired-end vs single-end per sample from the FASTQ filenames; override for all samples with `--paired` or `--single`) |
 | Input source | SRA accessions listed in `samples.txt` |
 
 ## Library strandedness
@@ -300,6 +301,8 @@ HISAT2 is the default aligner and is splice-aware, making it suitable for RNA-se
 `fastp` performs quality filtering and trimming and produces a quality report. FastQC generates quality-control reports, while MultiQC combines reports from multiple samples. Trimmomatic and Cutadapt are available as alternative trimming tools.
 
 The default coding-potential analysis uses five tools (CPAT, CPC2, CNCI, PLEK, and LncFinder), with RNAplonc added for plant organisms, combined under a majority-consensus rule. The `--consensus` option can be changed to make the selection stricter or more permissive.
+
+Note on Apple Silicon Macs and ARM Linux: CNCI and PLEK are Python 2 tools, and FEELnc relies on a compiled helper (`kmerinshort`); conda has no Apple Silicon (`osx-arm64`) build for these. On Apple Silicon, LncKit builds their isolated environments as Intel (`osx-64`) and runs them under Rosetta 2 (which `setup.sh` installs automatically), so the full ensemble works natively with no manual steps. Intel Macs and Linux x86_64 run everything directly. ARM Linux (`linux-aarch64`) has neither a Python 2.7 build nor Rosetta, so CNCI and PLEK are skipped there with an informational note and the consensus denominator adjusts to the tools that ran. CPC2 runs on Python 3 on every platform. RNAplonc (used for plant organisms only) depends on `txCdsPredict`, a Linux x86_64 binary with no macOS or ARM build, so it runs on Linux x86_64 and in Docker only; on other platforms it is skipped with an informational note and the plant ensemble continues with its other voters. The optional Cufflinks assembler installs natively on Linux x86_64 and Intel Macs; Apple Silicon and ARM Linux have no Cufflinks build, so use the default StringTie assembler, which runs on every platform. To run the complete ensemble anywhere with zero setup, use the LncKit Docker image (`linux/amd64`), which bundles everything.
 
 ## Protein-homology databases
 

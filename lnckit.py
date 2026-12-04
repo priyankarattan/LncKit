@@ -238,32 +238,72 @@ def setup_tools(cfg):
         print("\n   All required tools are already installed.")
         return True
 
-    print(f"\n   {len(missing)} tool(s) to install: {', '.join(missing)}")
-    if prompt("   Install them now? [Y/n]: ", "y").lower() == "n":
-        return False
-    print("   Installing (this can take a few minutes)...")
-    # Install conda packages INTO the env this interpreter runs from (the lnckit env,
-    # which is what lnckit.sh puts on PATH) - not the base env, which lnckit.sh never sees.
-    env_name = os.path.basename(sys.prefix) or None
-    for line in execute_plan(plan_install(missing), env=env_name, yes=True):
-        print("     ", line)
+    # FEELnc and LncFinder live in their OWN conda envs (lnckit_feelnc / lnckit_lncfinder),
+    # built by setup.sh. They must NEVER be conda-installed into the main lnckit env: FEELnc's
+    # old Perl 5.22 / BioPerl stack forces a solve that DOWNGRADES hisat2/stringtie/cpat and
+    # breaks this env. If they are missing here, the fix is `bash setup.sh`, not an install.
+    SEPARATE_ENV_TOOLS = {"feelnc", "lncfinder"}
+    sep = [t for t in missing if t in SEPARATE_ENV_TOOLS]
+    missing = [t for t in missing if t not in SEPARATE_ENV_TOOLS]
+
+    if sep:
+        print(f"\n   {', '.join(sep)} must be built in a SEPARATE conda env (installing them "
+              f"into this env would break it).")
+        print("   Run 'bash setup.sh' to add them, or avoid them:")
+        if "feelnc" in sep:
+            print("     - FEELnc: set  classifier: gffcompare  in pipeline.yaml")
+        if "lncfinder" in sep:
+            print("     - LncFinder: drop 'lncfinder' from tools.coding_potential (the "
+                  "ensemble simply skips it)")
+
+    if missing:
+        print(f"\n   {len(missing)} tool(s) to install: {', '.join(missing)}")
+        if prompt("   Install them now? [Y/n]: ", "y").lower() == "n":
+            return False
+        print("   Installing (this can take a few minutes)...")
+        # Install conda packages INTO the env this interpreter runs from (the lnckit env,
+        # which is what lnckit.sh puts on PATH) - not the base env, which lnckit.sh never sees.
+        env_name = os.path.basename(sys.prefix) or None
+        try:
+            for line in execute_plan(plan_install(missing), env=env_name, yes=True):
+                print("     ", line)
+        except Exception as e:      # noqa: BLE001 - a missing manager / solve failure must
+            # NOT crash with a traceback; report it and point at setup.sh.
+            print(f"\n   Could not install automatically: {e}")
+            print("   Run 'bash setup.sh' from the LncKit folder (it bootstraps a package")
+            print("   manager and installs everything), then re-run. On macOS prefer the")
+            print("   Docker image - CPC2/CNCI/PLEK are Python-2 tools and do not build")
+            print("   natively on Apple Silicon.")
+            return False
 
     still = [s.tool for s in doctor(cfg) if not s.present]
-    if still:
-        print(f"\n   Still missing: {', '.join(still)}")
-        # CNCI/PLEK are NOT conda packages - they are Python-2 source tools that need
-        # the lnckit_py2 env. On a shared/read-only conda base, create it in your own
-        # env dir, then re-run (LncKit will build CNCI/PLEK against it).
-        if {"cnci", "plek"} & set(still):
-            print("   CNCI/PLEK need a Python-2 env. Create it once, then re-run:")
-            print("     conda create -n lnckit_py2 --override-channels "
-                  "-c conda-forge -c bioconda -y python=2.7 biopython numpy")
-        other = [t for t in still if t not in ("cnci", "plek")]
+    # CNCI and PLEK are OPTIONAL coding-potential voters: Python-2 source tools that can
+    # fail to install (e.g. PLEK's SourceForge download being intermittently unavailable).
+    # A missing voter must NOT halt the whole pipeline - the ensemble runs with its other
+    # tools (CPAT/CPC2/LncFinder/RNAplonc) and the coding step skips any absent voter
+    # gracefully (see _safe_coding_backend). So they are a warning here, never a blocker.
+    OPTIONAL_CODING = {"cnci", "plek"}
+    blocking = [t for t in still if t not in OPTIONAL_CODING]
+    skippable = [t for t in still if t in OPTIONAL_CODING]
+    if skippable:
+        print(f"\n   Optional coding-potential tool(s) not installed: "
+              f"{', '.join(skippable)}. The ensemble will run WITHOUT them "
+              f"(CPAT/CPC2/LncFinder/RNAplonc remain).")
+        # CNCI/PLEK are NOT conda packages - they are Python-2 source tools that need the
+        # lnckit_py2 env. To add them later, run 'bash setup.sh', or use the Docker image.
+        print("   To add them: run 'bash setup.sh' (builds the lnckit_py2 env), or use "
+              "the LncKit Docker image.")
+    if blocking:
+        print(f"\n   Still missing: {', '.join(blocking)}")
+        if SEPARATE_ENV_TOOLS & set(blocking):
+            print("   FEELnc/LncFinder install into their OWN envs - run:  bash setup.sh")
+        other = [t for t in blocking if t not in SEPARATE_ENV_TOOLS]
         if other:
             print("   For the rest, try:  conda install -n lnckit -c conda-forge "
                   "-c bioconda " + " ".join(other))
         return False
-    print("\n   Dependencies completed - all tools present.")
+    print("\n   Dependencies completed - required tools present"
+          + (" (optional voters skipped)." if skippable else "."))
     return True
 
 

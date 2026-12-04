@@ -37,7 +37,18 @@ set -euo pipefail
 
 # Locate the code dir even when lnckit.sh is reached through a symlink in a project
 # folder, so lnckit.py and .lnckit_env are always found next to the real script.
-SELF="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
+# Portable `readlink -f`: macOS/BSD readlink has no -f, so follow symlinks by hand.
+# This resolves identically on Linux, macOS and WSL (plain one-arg readlink only).
+_lnckit_resolve() {
+    local src="$1" dir
+    while [ -h "$src" ]; do
+        dir="$(cd -P "$(dirname "$src")" >/dev/null 2>&1 && pwd)"
+        src="$(readlink "$src")"
+        case "$src" in /*) ;; *) src="$dir/$src" ;; esac   # make relative links absolute
+    done
+    printf '%s\n' "$src"
+}
+SELF="$(_lnckit_resolve "${BASH_SOURCE[0]}")"
 HERE="$(cd "$(dirname "$SELF")" && pwd)"
 
 # Find where setup.sh put the environments. Works for conda, mamba OR micromamba, and
@@ -86,7 +97,17 @@ fi
 # here; keep it in sync with installer.managed_bin_dir().
 MANAGED_BIN="${LNCKIT_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}}/lnckit/bin"
 
-export PATH="$LNCKIT_ENV${FEELNC_ENV:+:$FEELNC_ENV}:$MANAGED_BIN:$PATH"
+# Make the conda/mamba/micromamba BINARY reachable, so a run-time tool install
+# (installer.py -> conda) can find a package manager even when the user's login PATH does
+# not include it - common on macOS, where micromamba is bootstrapped to ~/.local/bin. These
+# go at the LOWEST priority (end of PATH) so they never shadow the lnckit env's own tools.
+_ROOT_PFX="$(dirname "$ENV_ROOT")"
+MGR_PATH=""
+for _d in "$_ROOT_PFX/bin" "$_ROOT_PFX/condabin" "$HOME/.local/bin"; do
+    [ -d "$_d" ] && MGR_PATH="${MGR_PATH:+$MGR_PATH:}$_d"
+done
+
+export PATH="$LNCKIT_ENV${FEELNC_ENV:+:$FEELNC_ENV}:$MANAGED_BIN:$PATH${MGR_PATH:+:$MGR_PATH}"
 
 # Make the lnckit package importable without needing `pip install` - the code is
 # right here next to this script.
