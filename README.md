@@ -155,7 +155,7 @@ echo "/path/to/LncKit/lnckit.sh /path/to/run-folder --organism 1 --threads 16" \
 
 ## Containers (Docker and Singularity)
 
-The easiest way to use LncKit is the ready-made Docker image on Docker Hub: [`priyankarattan/lnckit`](https://hub.docker.com/r/priyankarattan/lnckit). It already contains every tool, the reference databases (UniProt, Rfam, Pfam, and COG, with their index files), and an example dataset, so there is nothing to install, no `setup.sh`, and no database download. Only your own project folder is given to the container at run time.
+The easiest way to use LncKit is the ready-made Docker image on Docker Hub: [`lnckit/lnckit`](https://hub.docker.com/r/lnckit/lnckit). It already contains every tool, the reference databases (UniProt, Rfam, Pfam, and COG, with their index files), and an example dataset, so there is nothing to install, no `setup.sh`, and no database download. Only your own project folder is given to the container at run time.
 
 Usage is identical to the normal command line: whatever you pass after the image name is handed to `lnckit.sh`, so every option in this document works unchanged.
 
@@ -164,20 +164,20 @@ Usage is identical to the normal command line: whatever you pass after the image
 Install Docker first ([Docker Desktop](https://www.docker.com/products/docker-desktop/) on macOS and Windows, Docker Engine on Linux), then download the image once (about 20 GB):
 
 ```bash
-docker pull priyankarattan/lnckit:1.0.0
+docker pull lnckit/lnckit:1.0.0
 ```
 
 Check that it works:
 
 ```bash
-docker images priyankarattan/lnckit                 # the image is listed (~20 GB)
-docker run --rm priyankarattan/lnckit:1.0.0 --help  # shows all LncKit options
+docker images lnckit/lnckit                 # the image is listed (~20 GB)
+docker run --rm lnckit/lnckit:1.0.0 --help  # shows all LncKit options
 ```
 
 The image is stored inside Docker's own storage, not as a normal folder on your computer. LncKit lives at `/opt/lnckit` *inside* the image, so `/opt/lnckit` cannot be opened from the host terminal or file browser - it is reached only through a `docker run` command, as shown below. To look around inside the image:
 
 ```bash
-docker run --rm -it --entrypoint bash priyankarattan/lnckit:1.0.0
+docker run --rm -it --entrypoint bash lnckit/lnckit:1.0.0
 ls /opt/lnckit /opt/lnckit/example /opt/lnckit/databases
 exit
 ```
@@ -187,14 +187,14 @@ exit
 Every run mounts one folder from your computer into the container, where it is called `/work`:
 
 ```bash
-docker run --rm -v "$PWD":/work priyankarattan/lnckit:1.0.0 /work [options]
+docker run --rm -v "$PWD":/work lnckit/lnckit:1.0.0 /work [options]
 ```
 
 | Part of the command | Meaning |
 |:---|:---|
 | `docker run --rm` | Start LncKit and remove the container when it finishes |
 | `-v "$PWD":/work` | Give the current folder to LncKit; inside the container it is called `/work` |
-| `priyankarattan/lnckit:1.0.0` | The image that was pulled |
+| `lnckit/lnckit:1.0.0` | The image that was pulled |
 | `/work [options]` | The run folder and the normal LncKit options |
 
 Because the container sees your project folder as `/work`, **every path in `samples.txt` must start with `/work/`**. For example, the file `~/my_project/genome.fasta` on your computer is written as `/work/genome.fasta`. Results are written back into the same project folder on your computer.
@@ -206,7 +206,7 @@ The image includes a small example (Arabidopsis genome, annotation, and one SRA 
 ```bash
 mkdir lnckit_example && cd lnckit_example
 
-docker run --rm -v "$PWD":/work --entrypoint bash priyankarattan/lnckit:1.0.0 -c \
+docker run --rm -v "$PWD":/work --entrypoint bash lnckit/lnckit:1.0.0 -c \
   "cp -n /opt/lnckit/example/* /work/ && bash /opt/lnckit/lnckit.sh /work --organism plant --aligner hisat2 --threads 4"
 ```
 
@@ -214,7 +214,7 @@ The folder now holds `genome.fasta`, `genome.gtf`, `genome.gff`, `samples.txt`, 
 
 ```bash
 cd lnckit_example
-docker run --rm -v "$PWD":/work priyankarattan/lnckit:1.0.0 /work --organism plant --aligner hisat2 --threads 4
+docker run --rm -v "$PWD":/work lnckit/lnckit:1.0.0 /work --organism plant --aligner hisat2 --threads 4
 ```
 
 ### 4. Run your own data
@@ -240,21 +240,21 @@ Keep the reference and FASTQ files inside the project folder: the container can 
 
 ```bash
 cd my_project
-docker run --rm -v "$PWD":/work priyankarattan/lnckit:1.0.0 /work --organism plant --threads 8 --dry-run
-docker run --rm -v "$PWD":/work priyankarattan/lnckit:1.0.0 /work --organism plant --threads 8
+docker run --rm -v "$PWD":/work lnckit/lnckit:1.0.0 /work --organism plant --threads 8 --dry-run
+docker run --rm -v "$PWD":/work lnckit/lnckit:1.0.0 /work --organism plant --threads 8
 ```
 
 The dry run prints the resolved plan - genome, annotation, samples, and tools - and reports any missing file as `[MISSING]`. Any other option is added after `/work`, for example:
 
 ```bash
-docker run --rm -v "$PWD":/work priyankarattan/lnckit:1.0.0 /work \
+docker run --rm -v "$PWD":/work lnckit/lnckit:1.0.0 /work \
   --organism plant --aligner hisat2 --coding cpat,cpc2,plek --threads 8
 ```
 
 For long runs, start the container in the background so the terminal can be closed:
 
 ```bash
-docker run -d --name lnckit_run -v "$PWD":/work priyankarattan/lnckit:1.0.0 /work --organism plant --threads 8
+docker run -d --name lnckit_run -v "$PWD":/work lnckit/lnckit:1.0.0 /work --organism plant --threads 8
 docker logs -f lnckit_run      # follow progress (Ctrl+C stops following, not the run)
 docker ps                      # check whether it is still running
 docker stop lnckit_run         # stop the run
@@ -336,10 +336,10 @@ Avoid word processors and spreadsheets: they can save rich text (`.rtf`) or add 
 To check what the container sees in `/work`:
 
 ```bash
-docker run --rm -v "$PWD":/work --entrypoint ls priyankarattan/lnckit:1.0.0 -la /work
+docker run --rm -v "$PWD":/work --entrypoint ls lnckit/lnckit:1.0.0 -la /work
 ```
 
-To remove the image later (frees about 20 GB): `docker rmi priyankarattan/lnckit:1.0.0`.
+To remove the image later (frees about 20 GB): `docker rmi lnckit/lnckit:1.0.0`.
 
 ### Singularity / Apptainer (HPC)
 
@@ -347,7 +347,7 @@ Most HPC systems provide Apptainer (formerly Singularity) instead of Docker. App
 
 ```bash
 # Pull once (creates lnckit.sif)
-apptainer pull lnckit.sif docker://priyankarattan/lnckit:1.0.0
+apptainer pull lnckit.sif docker://lnckit/lnckit:1.0.0
 
 # See all options
 apptainer run lnckit.sif --help
