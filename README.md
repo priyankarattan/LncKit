@@ -155,128 +155,199 @@ echo "/path/to/LncKit/lnckit.sh /path/to/run-folder --organism 1 --threads 16" \
 
 ## Containers (Docker and Singularity)
 
-The easiest way to use LncKit is the ready-made Docker image on Docker Hub: [`lnckit/lnckit`](https://hub.docker.com/r/lnckit/lnckit). It already contains every tool, the reference databases (UniProt, Rfam, Pfam, and COG, with their index files), and an example dataset, so there is nothing to install, no `setup.sh`, and no database download. Only your own project folder is given to the container at run time.
+The easiest way to use LncKit is through the ready-made Docker image available on Docker Hub: [`lnckit/lnckit`](https://hub.docker.com/r/lnckit/lnckit).
 
-Usage is identical to the normal command line: whatever you pass after the image name is handed to `lnckit.sh`, so every option in this document works unchanged.
+The image includes the LncKit tools, reference databases (UniProt, Rfam, Pfam, and COG, including their available index files), and an example dataset. Therefore, you do not need to run `setup.sh` or download the databases separately.
 
-### 1. Pull the image
+Only your project folder needs to be mounted into the container when running an analysis.
 
-Install Docker first ([Docker Desktop](https://www.docker.com/products/docker-desktop/) on macOS and Windows, Docker Engine on Linux), then download the image once (about 20 GB):
+### 1. Pull the Docker image
+
+Install Docker first:
+
+- **macOS and Windows:** Install [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+- **Linux:** Install Docker Engine using the instructions for your distribution.
+
+Pull the LncKit image:
 
 ```bash
 docker pull lnckit/lnckit:1.0.0
 ```
 
-Check that it works:
+Check that the image is available:
 
 ```bash
-docker images lnckit/lnckit                 # the image is listed (~20 GB)
-docker run --rm lnckit/lnckit:1.0.0 --help  # shows all LncKit options
+docker images lnckit/lnckit
 ```
 
-The image is stored inside Docker's own storage, not as a normal folder on your computer. LncKit lives at `/opt/lnckit` *inside* the image, so `/opt/lnckit` cannot be opened from the host terminal or file browser - it is reached only through a `docker run` command, as shown below. To look around inside the image:
+Display the available command-line options:
+
+```bash
+docker run --rm lnckit/lnckit:1.0.0 --help
+```
+
+The image is stored in Docker's storage and is not available as a normal folder on your computer. LncKit is installed inside the image at `/opt/lnckit`.
+
+To inspect the installation and bundled files:
 
 ```bash
 docker run --rm -it --entrypoint bash lnckit/lnckit:1.0.0
-ls /opt/lnckit /opt/lnckit/example /opt/lnckit/databases
+```
+
+Inside the container, run:
+
+```bash
+ls /opt/lnckit
+ls /opt/lnckit/example
+ls /opt/lnckit/databases
 exit
 ```
 
-### 2. How the container sees your files
+### 2. How Docker accesses your project files
 
-Every run mounts one folder from your computer into the container, where it is called `/work`:
+Docker uses a mounted folder to make your project files accessible to LncKit. In the following example, the current folder on your computer is mounted as `/work` inside the container:
 
 ```bash
 docker run --rm -v "$PWD":/work lnckit/lnckit:1.0.0 /work [options]
 ```
 
-| Part of the command | Meaning |
+| Command component | Description |
 |:---|:---|
-| `docker run --rm` | Start LncKit and remove the container when it finishes |
-| `-v "$PWD":/work` | Give the current folder to LncKit; inside the container it is called `/work` |
-| `lnckit/lnckit:1.0.0` | The image that was pulled |
-| `/work [options]` | The run folder and the normal LncKit options |
+| `docker run --rm` | Starts the container and removes it after completion |
+| `-v "$PWD":/work` | Mounts the current host directory as `/work` inside the container |
+| `lnckit/lnckit:1.0.0` | LncKit Docker image |
+| `/work` | Project directory passed to LncKit |
+| `[options]` | Additional LncKit command-line options |
 
-Because the container sees your project folder as `/work`, **every path in `samples.txt` must start with `/work/`**. For example, the file `~/my_project/genome.fasta` on your computer is written as `/work/genome.fasta`. Results are written back into the same project folder on your computer.
+**Important:** Paths in `samples.txt` must refer to the container's filesystem. When your project folder is mounted at `/work`, use paths such as `/work/genome.fasta`, not the original host paths such as `/home/user/project/genome.fasta`.
+
+Results are written to the mounted project folder and remain accessible on your computer after the container exits.
 
 ### 3. Run the bundled example
 
-The image includes a small example (Arabidopsis genome, annotation, and one SRA run, `DRR1066976`) in `/opt/lnckit/example`. The reads are downloaded from NCBI during the run, so internet access is needed. The following command copies the example into a new folder on your computer and runs it there:
+The Docker image includes an example dataset containing an Arabidopsis reference genome, annotation, and an NCBI SRA run (`DRR1066976`). The sequencing reads are retrieved from NCBI during execution, so an internet connection is required.
+
+Create a directory and move into it:
 
 ```bash
-mkdir lnckit_example && cd lnckit_example
-
-docker run --rm -v "$PWD":/work --entrypoint bash lnckit/lnckit:1.0.0 -c \
-  "cp -n /opt/lnckit/example/* /work/ && bash /opt/lnckit/lnckit.sh /work --organism plant --aligner hisat2 --threads 4"
-```
-
-The folder now holds `genome.fasta`, `genome.gtf`, `genome.gff`, `samples.txt`, and the results. To run the example again later, the files are already there, so the normal command is enough:
-
-```bash
+mkdir lnckit_example
 cd lnckit_example
-docker run --rm -v "$PWD":/work lnckit/lnckit:1.0.0 /work --organism plant --aligner hisat2 --threads 4
 ```
 
-### 4. Run your own data
+Copy the bundled example files into the project directory and run LncKit.
 
-**Step 1 - make a project folder** that holds `samples.txt`, the reference files, and (for local reads) the FASTQ files:
+**macOS and Linux (without SELinux):**
+
+```bash
+docker run --rm \
+  -v "$PWD":/work \
+  --entrypoint bash \
+  lnckit/lnckit:1.0.0 \
+  -c "cp -n /opt/lnckit/example/* /work/ && \
+      bash /opt/lnckit/lnckit.sh /work \
+      --organism plant --aligner hisat2 --threads 4"
+```
+
+**Linux with SELinux enabled (e.g., Fedora, RHEL, CentOS, Rocky Linux):**
+
+```bash
+sudo docker run --rm \
+  -v "$PWD":/work:Z \
+  --entrypoint bash \
+  lnckit/lnckit:1.0.0 \
+  -c "cp -n /opt/lnckit/example/* /work/ && \
+      bash /opt/lnckit/lnckit.sh /work \
+      --organism plant --aligner hisat2 --threads 4"
+```
+
+The `:Z` option gives the container private access to the mounted directory under SELinux. Use it only for a directory dedicated to this container, not a directory shared with other containers or services.
+
+The example files will be available in your local `lnckit_example` directory. To run the example again, use:
+
+```bash
+docker run --rm \
+  -v "$PWD":/work \
+  lnckit/lnckit:1.0.0 \
+  /work --organism plant --aligner hisat2 --threads 4
+```
+
+### 4. Run LncKit using your own data
+
+Create a project directory containing the reference genome, annotation, `samples.txt`, and (if using local reads) your FASTQ files.
+
+Example directory structure:
 
 ```text
 my_project/
-    samples.txt
-    genome.fasta
-    genome.gtf                      (or genome.gff / genome.gff3)
-    fastq/                          (only for local FASTQ files)
-        ctrl1_1.fastq.gz  ctrl1_2.fastq.gz     paired-end: _1 and _2
-        ctrl2_1.fastq.gz  ctrl2_2.fastq.gz
-        treat1.fastq.gz                        single-end: one file
+├── samples.txt
+├── genome.fasta
+├── genome.gtf
+└── fastq/
+    ├── ctrl1_1.fastq.gz
+    ├── ctrl1_2.fastq.gz
+    ├── ctrl2_1.fastq.gz
+    ├── ctrl2_2.fastq.gz
+    └── treat1.fastq.gz
 ```
 
-Keep the reference and FASTQ files inside the project folder: the container can only see what is inside the folder that is mounted at `/work`.
+The reference annotation can be supplied in GTF or GFF/GFF3 format. Keep the required files inside the mounted project directory so that the container can access them.
 
-**Step 2 - write `samples.txt`** in the project folder (format below).
-
-**Step 3 - preview, then run**, from inside the project folder:
+Move into the project directory:
 
 ```bash
 cd my_project
-docker run --rm -v "$PWD":/work lnckit/lnckit:1.0.0 /work --organism plant --threads 8 --dry-run
-docker run --rm -v "$PWD":/work lnckit/lnckit:1.0.0 /work --organism plant --threads 8
 ```
 
-The dry run prints the resolved plan - genome, annotation, samples, and tools - and reports any missing file as `[MISSING]`. Any other option is added after `/work`, for example:
+Preview the workflow before execution:
 
 ```bash
-docker run --rm -v "$PWD":/work lnckit/lnckit:1.0.0 /work \
-  --organism plant --aligner hisat2 --coding cpat,cpc2,plek --threads 8
+docker run --rm \
+  -v "$PWD":/work \
+  lnckit/lnckit:1.0.0 \
+  /work --organism plant --threads 8 --dry-run
 ```
 
-For long runs, start the container in the background so the terminal can be closed:
+Run the analysis:
 
 ```bash
-docker run -d --name lnckit_run -v "$PWD":/work lnckit/lnckit:1.0.0 /work --organism plant --threads 8
-docker logs -f lnckit_run      # follow progress (Ctrl+C stops following, not the run)
-docker ps                      # check whether it is still running
-docker stop lnckit_run         # stop the run
-docker rm lnckit_run           # remove the finished container (frees the name)
+docker run --rm \
+  -v "$PWD":/work \
+  lnckit/lnckit:1.0.0 \
+  /work --organism plant --threads 8
 ```
 
-### 5. The `samples.txt` format
+For Linux systems with SELinux enabled, use `-v "$PWD":/work:Z` instead of `-v "$PWD":/work`. If Docker requires elevated privileges, prefix the commands with `sudo`.
 
-`samples.txt` is a plain-text file with one comma-separated `key,value` entry per line. It must be named exactly `samples.txt` (any other name has to be given with `--input /work/<name>`). Blank lines and lines starting with `#` are ignored.
+You can also select particular tools:
 
-| Line | Meaning |
+```bash
+docker run --rm \
+  -v "$PWD":/work \
+  lnckit/lnckit:1.0.0 \
+  /work --organism plant --aligner hisat2 \
+  --coding cpat,cpc2,plek --threads 8
+```
+
+### 5. Prepare the `samples.txt` file
+
+The project sheet must be named `samples.txt` by default. It is a plain-text file containing one comma-separated `key,value` entry per line. Blank lines and lines beginning with `#` are ignored.
+
+| Entry | Description |
 |:---|:---|
-| `genome_fasta,<path>` | Reference genome in FASTA format (required) |
+| `genome_fasta,<path>` | Reference genome in FASTA format |
 | `annotation_gtf,<path>` | Reference annotation in GTF format |
-| `annotation_gff,<path>` | Reference annotation in GFF/GFF3 format, used instead of the GTF (converted automatically) |
-| `reads_dir,<path>` | Folder with local FASTQ files - only for local reads; leave it out for SRA download |
-| `accession,group` | Header line that starts the sample list |
-| `<sample>,<group>` | One line per sample: an SRA run accession (`SRR`/`ERR`/`DRR`) or a local FASTQ name prefix, and its group |
+| `annotation_gff,<path>` | Reference annotation in GFF/GFF3 format, used instead of GTF |
+| `reads_dir,<path>` | Directory containing local FASTQ files; required for local FASTQ input |
+| `accession,group` | Header marking the beginning of the sample list |
+| `<sample>,<group>` | One sample or SRA accession and its corresponding group |
 
-Give one annotation, GTF or GFF. Each `<path>` may also be a URL (`https://...`); the file is then downloaded, and a `.gz` file is unpacked automatically. The group is a condition name of your choice (for example `control`, `drought`, `leaf`, `root`); replicates with the same group are pooled unless `--no-merge` is given.
+Provide either `annotation_gtf` or `annotation_gff`, not both. GFF/GFF3 annotation is converted automatically when supplied through the supported GFF input option.
 
-**SRA download** - the reads are downloaded from NCBI:
+All paths in this file must be valid **inside the container**. For a project mounted at `/work`, use `/work/` paths.
+
+#### A. Example for NCBI SRA input
+
+Use the following format when sequencing data will be downloaded from NCBI:
 
 ```text
 genome_fasta,/work/genome.fasta
@@ -288,7 +359,11 @@ SRR1234563,drought
 SRR1234564,drought
 ```
 
-**Local FASTQ files** - the reads are taken from `reads_dir`:
+Replace the example accessions and group names with your own. Each row represents one SRA run accession (`SRR`, `ERR`, or `DRR`).
+
+#### B. Example for local FASTQ files
+
+For local sequencing data, include a `reads_dir` entry:
 
 ```text
 genome_fasta,/work/genome.fasta
@@ -300,12 +375,18 @@ ctrl2,control
 treat1,treated
 ```
 
-Each sample name is the start of its FASTQ file name: `ctrl1` matches `ctrl1_1.fastq.gz` + `ctrl1_2.fastq.gz` (paired-end), and `treat1` matches `treat1.fastq.gz` (single-end). The layout is detected per sample, and `.fastq.gz`, `.fastq`, `.fq.gz`, and `.fq` are all accepted.
+Each sample name must match the beginning of its FASTQ filename. For example:
 
-The file can be written with any plain-text editor (`nano`, `vim`, VS Code, Notepad, or TextEdit after **Format > Make Plain Text**), or directly from the terminal:
+- `ctrl1` matches `ctrl1_1.fastq.gz` and `ctrl1_2.fastq.gz`.
+- `treat1` matches `treat1.fastq.gz`.
+
+LncKit detects paired-end or single-end reads for each sample from the filenames. Both layouts can be used in the same project. Supported read extensions include `.fastq.gz`, `.fastq`, `.fq.gz`, and `.fq`.
+
+#### Creating the file from the terminal
+
+You can create `samples.txt` directly from the command line:
 
 ```bash
-cd my_project
 cat > samples.txt << 'EOF'
 genome_fasta,/work/genome.fasta
 annotation_gtf,/work/genome.gtf
@@ -315,48 +396,143 @@ SRR1234562,treated
 EOF
 ```
 
-Avoid word processors and spreadsheets: they can save rich text (`.rtf`) or add hidden extensions such as `samples.txt.txt`, and LncKit then reports `no input found`.
+Alternatively, use a plain-text editor such as VS Code, Notepad, nano, or vim. Avoid saving the file as rich text or with an additional extension such as `samples.txt.txt`.
 
-### 6. Platform notes
+### 6. Running long analysis
 
-- **Linux:** put `sudo` before `docker` unless your user is in the `docker` group. On SELinux systems (Fedora, RHEL, CentOS, Rocky) add `:z` to the mount, `-v "$PWD":/work:z`, otherwise the container cannot read the folder. Files written by the container belong to root; take them back with `sudo chown -R $USER:$USER .`.
-- **macOS (Apple Silicon, M1-M4):** the image is built for `linux/amd64` and runs through emulation. Add `--platform linux/amd64` after `docker pull` and after `docker run`, turn on *Use Rosetta for x86_64/amd64 emulation* in Docker Desktop > Settings > General, and give Docker Desktop at least 8 GB of memory and 60 GB of disk (Settings > Resources). Emulated runs are slower; if STAR fails under emulation, use `--aligner hisat2`. Keep projects under your home folder (`/Users/...`), which Docker Desktop shares by default.
-- **macOS and Windows:** start Docker Desktop before running `docker`; the error `Cannot connect to the Docker daemon` means it is not running.
-- **Threads and memory:** `--threads` should not exceed the CPUs available to Docker. A run that stops with `Killed` or exit code 137 ran out of memory.
+For long-running analyses, Docker can run the container in detached mode:
 
-### Troubleshooting
+```bash
+docker run -d \
+  --name lnckit_run \
+  -v "$PWD":/work \
+  lnckit/lnckit:1.0.0 \
+  /work --organism plant --threads 8
+```
 
-| Message | Cause and fix |
+Monitor the analysis:
+
+```bash
+docker logs -f lnckit_run
+```
+
+Check whether the container is running:
+
+```bash
+docker ps
+```
+
+Stop the container if required:
+
+```bash
+docker stop lnckit_run
+```
+
+Remove the container after it has finished:
+
+```bash
+docker rm lnckit_run
+```
+
+Pressing `Ctrl+C` while following logs stops log viewing; it does not stop the container.
+
+### 7. Platform-specific notes
+
+**Linux**
+
+- Use `sudo docker` if your account does not have permission to access the Docker daemon.
+- On SELinux-enabled systems such as Fedora, RHEL, CentOS, and Rocky Linux, use `:Z` for a private project directory:
+  ```bash
+  -v "$PWD":/work:Z
+  ```
+- Files created by a root-running container may be owned by root on the host. If necessary, restore ownership:
+  ```bash
+  sudo chown -R "$USER":"$(id -gn)" .
+  ```
+
+**macOS (Intel and Apple Silicon)**
+
+The Docker image is built for `linux/amd64`.
+
+On Intel Macs, the image can generally be run using the standard Docker commands.
+
+On Apple Silicon Macs (M1–M4), use AMD64 emulation. Add `--platform linux/amd64` to Docker commands, for example:
+
+```bash
+docker run --rm \
+  --platform linux/amd64 \
+  -v "$PWD":/work \
+  lnckit/lnckit:1.0.0 \
+  /work --organism plant --threads 8
+```
+
+In Docker Desktop, enable the available x86_64/AMD64 emulation option and allocate sufficient memory and disk space. Emulation may make analyses slower than on an Intel system.
+
+Keep project directories in locations shared with Docker Desktop, such as your home directory.
+
+**Windows**
+
+Start Docker Desktop before running Docker commands. Use a terminal that supports the shown shell syntax, such as Git Bash or WSL, and ensure that the project directory is shared with Docker Desktop.
+
+**Memory and CPU**
+
+The number of threads should not exceed the CPU resources available to Docker. If a run terminates with `Killed` or exit code `137`, the container may have run out of memory. Increase Docker's memory allocation or reduce the thread count.
+
+### 8. Troubleshooting
+
+| Error or message | Possible cause and solution |
 |:---|:---|
-| `no input found` | `/work` holds no `samples.txt`, or it has no sample lines. Run the command from inside the project folder, check the exact file name with `ls -la`, and make sure `/work` follows the image name |
-| `[MISSING] genome_fasta` (or annotation) | A path in `samples.txt` does not start with `/work/`, or the file is outside the project folder |
-| `Cannot connect to the Docker daemon` | Docker Desktop or the Docker service is not running |
-| `Permission denied` on Linux | Add `:z` to the mount on SELinux systems, or use `sudo` |
+| `no input found` | The mounted folder does not contain `samples.txt`, or the sample list is empty. Check the filename and run the command from the correct project directory. |
+| `[MISSING] genome_fasta` | The genome path is incorrect or does not refer to a file accessible inside `/work`. |
+| `[MISSING] annotation` | Check the GTF/GFF path and ensure the file is inside the mounted project directory. |
+| `Cannot connect to the Docker daemon` | Docker Desktop or the Docker service is not running. |
+| `Permission denied` on Fedora or another SELinux system | Try mounting the dedicated project folder with `:Z`. |
+| `Killed` or exit code `137` | The container may have insufficient memory. Increase Docker memory or reduce the number of threads. |
 
-To check what the container sees in `/work`:
+To inspect the files visible inside the container:
 
 ```bash
-docker run --rm -v "$PWD":/work --entrypoint ls lnckit/lnckit:1.0.0 -la /work
+docker run --rm \
+  -v "$PWD":/work \
+  --entrypoint ls \
+  lnckit/lnckit:1.0.0 \
+  -la /work
 ```
 
-To remove the image later (frees about 20 GB): `docker rmi lnckit/lnckit:1.0.0`.
-
-### Singularity / Apptainer (HPC)
-
-Most HPC systems provide Apptainer (formerly Singularity) instead of Docker. Apptainer can convert the Docker Hub image directly, so nothing needs to be built, and the databases are included:
+To remove the image and reclaim its disk space when it is no longer required:
 
 ```bash
-# Pull once (creates lnckit.sif)
+docker rmi lnckit/lnckit:1.0.0
+```
+
+### 9. Singularity / Apptainer for HPC systems
+
+Many high-performance computing (HPC) systems provide Apptainer (formerly Singularity) instead of Docker. The Docker Hub image can be converted directly into an Apptainer image.
+
+Pull the image on a system with internet access:
+
+```bash
 apptainer pull lnckit.sif docker://lnckit/lnckit:1.0.0
-
-# See all options
-apptainer run lnckit.sif --help
-
-# Run: bind the project folder to /work (paths in samples.txt start with /work/)
-apptainer run -B /path/to/project:/work lnckit.sif /work --organism plant --threads 16
 ```
 
-Containers run without an interactive terminal, so LncKit uses its non-interactive mode automatically, which makes the images suitable for batch schedulers. Example PBS job using the image:
+Display the available options:
+
+```bash
+apptainer run lnckit.sif --help
+```
+
+Run LncKit by binding your project directory to `/work`:
+
+```bash
+apptainer run \
+  -B /path/to/project:/work \
+  lnckit.sif \
+  /work --organism plant --threads 16
+```
+
+Paths in `samples.txt` should refer to the container path, for example `/work/genome.fasta`.
+
+Example PBS submission script:
 
 ```bash
 #!/bin/bash
@@ -366,31 +542,41 @@ Containers run without an interactive terminal, so LncKit uses its non-interacti
 #PBS -j oe
 
 cd "$PBS_O_WORKDIR"
-apptainer run -B "$PBS_O_WORKDIR":/work /path/to/lnckit.sif /work --organism plant --threads 16
+
+apptainer run \
+  -B "$PBS_O_WORKDIR":/work \
+  /path/to/lnckit.sif \
+  /work --organism plant --threads 16
 ```
 
-Pull the image on a node with internet access (usually the login node). If the compute node has no internet, fetch the SRA reads beforehand or use local FASTQ files with a `reads_dir` row or the `--input` option, because the sequencing-data retrieval step needs network access.
+If the compute node does not have internet access, download the SRA reads beforehand or use local FASTQ files with a `reads_dir` entry.
 
-### Build the images yourself (optional)
+### 10. Build the Docker image yourself (optional)
 
-The images can also be built from the unpacked LncKit directory instead of being pulled.
+Users who prefer to build the image locally can do so from the unpacked LncKit source directory.
 
-**Docker:** the reference databases are copied into the image, so download them first, then build:
+Download the required databases first:
 
 ```bash
 ./download_databases.sh --all
-docker build -t lnckit:latest .
-docker run --rm -v "$PWD/my_project":/work lnckit:latest /work --organism plant --threads 16
 ```
 
-**Singularity / Apptainer:** this image does not contain the databases; they are downloaded on the host and bound into the container at `/db`:
+Build the Docker image:
 
 ```bash
-./download_databases.sh                                  # into the databases/ folder, by default
-apptainer build --fakeroot lnckit.sif Singularity.def    # no root needed with --fakeroot
-apptainer run -B /path/to/project:/work -B /path/to/databases:/db \
-  lnckit.sif /work --organism plant --threads 16
+docker build -t lnckit:latest .
 ```
+
+Run the image:
+
+```bash
+docker run --rm \
+  -v "$PWD/my_project":/work \
+  lnckit:latest \
+  /work --organism plant --threads 16
+```
+
+For the pre-built Docker image, use the Docker Hub instructions above. No separate database download is required.
 
 ## Command-line options
 
