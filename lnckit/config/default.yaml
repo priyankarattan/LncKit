@@ -195,7 +195,6 @@ protein_homology:
   pfam_evalue: 1.0e-5                  # used only when pfam_use_gathering_threshold is false
 
 # --- Housekeeping ncRNA removal ---------------------------------------------
-# The step Plant-LncPipe omits. rRNA/tRNA/snRNA/snoRNA/miRNA precursors are
 # genuinely non-coding, so they sail through the coding-potential and protein
 # filters; only an Rfam search removes them. Without this, the output is
 # "non-coding RNA", not "long non-coding RNA".
