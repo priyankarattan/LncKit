@@ -58,6 +58,8 @@ def _is_plant(ctx: RunContext) -> bool:
 # ones (auto-downloaded when the network allows); the PLANT model is the plant-retrained
 # CPAT model (Plant_Hexamer.tsv + Plant.logit.RData) - place it in $LNCKIT_DB_DIR (no
 # single canonical URL). Tuple: (hexamer_name, logit_name, hexamer_url, logit_url, cutoff).
+## Plant model from Plant-LncPipe (Tian et al. 2024, doi:10.1093/hr/uhae041)
+
 _CPAT_REPO = "https://raw.githubusercontent.com/liguowang/cpat/master/prebuilt_models/"
 _CPAT_MODELS = {
     "plant":     ("Plant_Hexamer.tsv", "Plant.logit.RData", None, None, 0.46),
@@ -84,7 +86,9 @@ _CPAT_ORG = {
 # LncFinder ships built-in SVM models only for human and mouse (lnc_finder()'s own default is
 # "human"). Map our `organism` aliases to the exact built-in name, used for BOTH svm.model and
 # frequencies.file. Organisms with no LncFinder built-in (fly/zebrafish/other) are left to the
-# wrapper's default; plant has its own retrained model handled below.
+# wrapper's default; plant has its own retrained model handled below. 
+# LncFinder plant model + training FASTAs from Plant-LncPipe (Tian et al. 2024, doi:10.1093/hr/uhae041)
+
 _LNCFINDER_BUILTIN = {
     "human": "human", "hsapiens": "human", "vertebrate": "human", "animal": "human",
     "mouse": "mouse", "mmusculus": "mouse",
