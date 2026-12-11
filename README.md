@@ -671,6 +671,11 @@ HISAT2 is the default aligner and is splice-aware, making it suitable for RNA-se
 
 The default coding-potential analysis uses five tools (CPAT, CPC2, CNCI, PLEK, and LncFinder), with RNAplonc added for plant organisms, combined under a majority-consensus rule. The `--consensus` option can be changed to make the selection stricter or more permissive.
 
+For plant organisms, CPAT and LncFinder use the plant models from Plant-LncPipe (Tian et al., 2024): `Plant_Hexamer.tsv` and 
+  `Plant.logit.RData` for CPAT (coding-probability cutoff 0.46), and `Plant_model.rda` with the training sequences 
+  `training_lncRNA.fasta` and `training_mRNA.fasta` for LncFinder. These files are bundled in `databases/`; see [Citation and 
+  credits](#citation-and-credits).
+
 Note on Apple Silicon Macs and ARM Linux: CNCI and PLEK are Python 2 tools, and FEELnc relies on a compiled helper (`kmerinshort`); conda has no Apple Silicon (`osx-arm64`) build for these. On Apple Silicon, LncKit builds their isolated environments as Intel (`osx-64`) and runs them under Rosetta 2 (which `setup.sh` installs automatically), so the full ensemble works natively with no manual steps. Intel Macs and Linux x86_64 run everything directly. ARM Linux (`linux-aarch64`) has neither a Python 2.7 build nor Rosetta, so CNCI and PLEK are skipped there with an informational note and the consensus denominator adjusts to the tools that ran. CPC2 runs on Python 3 on every platform. RNAplonc (used for plant organisms only) depends on `txCdsPredict`, a Linux x86_64 binary with no macOS or ARM build, so it runs on Linux x86_64 and in Docker only; on other platforms it is skipped with an informational note and the plant ensemble continues with its other voters. The optional Cufflinks assembler uses the official prebuilt Linux x86_64 or macOS x86_64 binary (the macOS one also runs on Apple Silicon under Rosetta 2); ARM Linux has no Cufflinks build, so use the default StringTie assembler there, which runs on every platform. To run the complete ensemble anywhere with zero setup, use the LncKit Docker image (`linux/amd64`), which bundles everything.
 
 ## Protein-homology databases
@@ -724,3 +729,24 @@ For the complete option list, run:
 ```bash
 ./lnckit.sh --help
 ```
+## Citation-and-credits
+The plant coding-potential models bundled in `databases/` were obtained from Plant-LncPipe
+  (https://github.com/xuechantian/Plant-LncRNA-pipline):
+
+  - `Plant_Hexamer.tsv`, `Plant.logit.RData` - CPAT plant model (cutoff 0.46)
+  - `Plant_model.rda` - LncFinder plant model
+  - `training_lncRNA.fasta`, `training_mRNA.fasta` - plant training sequences used by LncFinder
+
+  If you use LncKit with `--organism plant`, please also cite:
+
+  Tian X-C, Chen Z-Y, Nie S, Shi T-L, Yan X-M, Bao Y-T, Li Z-C, Ma H-Y, Jia K-H, Zhao W, Mao J-F.
+  Plant-LncPipe: a computational pipeline providing significant improvement in plant lncRNA
+  identification. Horticulture Research. 2024; uhae041. https://doi.org/10.1093/hr/uhae041
+
+  The human, mouse, fly and zebrafish CPAT models are from CPAT (https://github.com/liguowang/cpat).
+  CPC2 and RNAplonc are bundled in `third_party/`; see `third_party/README.md` for their sources and licences.
+
+  ## To cite LncKit
+ LncKit: An Integrated Computational Framework for Automated Identification and Classification of lncRNAs from RNA-Seq Data.
+ 
+
