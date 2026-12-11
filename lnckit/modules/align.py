@@ -98,7 +98,6 @@ def run_align(ctx: RunContext, samples, index_ref):
     if strand == "auto":                 # still unresolved -> align unstranded; the engine
         strand = None                    # detects RF/FR from these BAMs before assembly
     # HISAT2 --dta: on by default (recommended for StringTie). Set tool_params.hisat2.dta
-    # to false to match pipelines that omit it (e.g. Plant-LncPipe, for exact replication).
     dta = ctx.config.get("tool_params.hisat2.dta", True)
     aln_dir = ctx.dirs["alignment"]
     resume = ctx.config.get("execution.resume", True)
