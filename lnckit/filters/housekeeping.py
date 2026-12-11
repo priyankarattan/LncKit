@@ -1,4 +1,4 @@
-"""Housekeeping-ncRNA filter - the step Plant-LncPipe leaves out.
+"""Housekeeping-ncRNA filter
 
 Coding-potential models and protein-homology search both answer one question:
 "could this transcript encode a protein?" A tRNA, an rRNA fragment, a snoRNA or a
