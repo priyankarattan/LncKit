@@ -6,8 +6,7 @@ Transcript assembly does not only recover lncRNAs: the non-coding fraction is fu
 of rRNA, tRNA, snRNA, snoRNA and miRNA precursors. They survive every
 coding-potential test *precisely because they genuinely are non-coding*, so
 CPAT/CPC2 and protein-homology filtering cannot remove them. Only a structure-aware
-search against Rfam separates them from real lncRNAs. Plant-LncPipe omits this
-step, which is why its final set can still contain housekeeping ncRNA.
+search against Rfam separates them from real lncRNAs.
 
 Two backends serve the `housekeeping` stage: Infernal `cmscan` (structure +
 sequence - the sensitive option, used by default) and BLASTN against an ncRNA FASTA
