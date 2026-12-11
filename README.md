@@ -729,7 +729,8 @@ For the complete option list, run:
 ```bash
 ./lnckit.sh --help
 ```
-## Citation-and-credits
+
+## For CPAT and LncFinder plant
 The plant coding-potential models bundled in `databases/` were obtained from Plant-LncPipe
   (https://github.com/xuechantian/Plant-LncRNA-pipline):
 
