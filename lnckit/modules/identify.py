@@ -9,7 +9,7 @@ rather than silently pretending the filter was applied).
     protein_homology : does it align to a known protein?        (DIAMOND / BLASTX)
     housekeeping     : is it a known structural ncRNA?          (Infernal+Rfam / BLASTN)
 
-The third is the one Plant-LncPipe omits, and it is not redundant with the first
+The third is the one, and it is not redundant with the first
 two: rRNA, tRNA, snoRNA and miRNA precursors are *genuinely non-coding*, so they
 pass coding-potential and protein-homology filtering unscathed and end up in the
 final set unless they are explicitly removed here.
@@ -190,11 +190,7 @@ def run_coding_potential(ctx: RunContext, tx_fasta: Path,
                          candidates: Set[str]) -> Optional[FilterResult]:
     """Run the configured coding-potential backend(s) and keep the non-coding set.
 
-    `tools.coding_potential` may be a single tool or a **list**. A list reproduces
-    the Plant-LncPipe ensemble: each tool is run on the same candidates and the
-    non-coding sets are INTERSECTED, so a transcript survives only if *every* model
-    calls it non-coding. Backends that are skipped (missing reference data) drop out
-    of the intersection rather than vetoing everything.
+    `tools.coding_potential` may be a single tool or a **list**.
     """
     if not candidates:
         return _empty_result("coding_potential")
@@ -463,8 +459,7 @@ def _run_one_coding_backend(ctx: RunContext, backend: str, tx_fasta: Path,
                 "$LNCKIT_DB_DIR, or set organism to plant/human/mouse/fly/zebrafish.", org)
             return None
         prefix = outdir / "cpat"
-        # Optional explicit CPAT command (e.g. a CPAT 1.2.4 shim in the py2 env, to exactly
-        # reproduce Plant-LncPipe). Default: whatever cpat.py/cpat is on PATH (v3).
+        #Default: whatever cpat.py/cpat is on PATH (v3).
         cpat_exe = ctx.config.get("coding_potential.cpat.executable") or None
         # Optional extra ORF-length gate (the ricebean paper used ORF_size < 100 on top of
         # coding_prob < 0.46). null -> coding_prob only.
@@ -769,7 +764,7 @@ def run_protein_filter(ctx: RunContext, tx_fasta: Path,
 
 
 # --------------------------------------------------------------------------- #
-# 3. Housekeeping ncRNA removal  (the Plant-LncPipe gap)
+# 3. Housekeeping ncRNA removal 
 # --------------------------------------------------------------------------- #
 def run_housekeeping(ctx: RunContext, tx_fasta: Path,
                      candidates: Set[str]) -> Optional[FilterResult]:
